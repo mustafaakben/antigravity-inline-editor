@@ -46,6 +46,7 @@ window.addEventListener('message', async ({ data, source }) => {
       return response.error ? fail(id, response.error.code, response.error.message) : reply(id, response.result);
     }
     case 'ui/update-model-context':
+      if (host.failContext) return fail(id, -32000, 'Refused');
       host.context = params;
       return reply(id, {});
     case 'ping':

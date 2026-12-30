@@ -6,32 +6,67 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Edits gets a new design, opens files faster, and gains the reading and Markdown tools it was missing.
+
+After updating, restart Antigravity once. Until then, view options are not remembered. Files that were already open keep the old view until you reopen them.
+
+### Added
+
+Reading in the Preview:
+- **Double-click to edit.** Double-click a word to open the editor at that word. **E** also switches to Edit, and ⇧⌘V switches back and forth. Both modes keep your place.
+- **Find** (⌘F), with match case and whole word.
+- **Outline** of the headings, in both modes.
+- **Tasks you can tick.** The change is saved to the file, and ⌘Z takes it back.
+- GitHub-style alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), links to headings, and a button that copies a table as Markdown.
+
+Writing Markdown:
+- **Formatting buttons** for headings, bold, italic, code, links, lists, and tasks.
+- **Formatting shortcuts:** ⌘B bold, ⌘I italic, ⇧⌘X strikethrough, ⌘E code, ⌘K link, ⌥⌘1 to ⌥⌘3 headings, ⌥⌘0 plain text, ⇧⌘7 numbered list, ⇧⌘8 bulleted list, and ⇧⌘9 task list.
+- Typing `*`, `_`, `` ` ``, or `~` over a selection wraps it.
+
+Shortcuts:
+- **A list of every shortcut**, under **View options → Keyboard shortcuts**, with ⌥⌘/, or with **?** in the Preview.
+- ⌥⌘L quotes and ⌥⌘M comments, in both modes. ⇧⌘O opens the outline, and ⌘A in the Preview selects the whole document.
+
+View options, remembered for every file:
+- **Wrap lines** (⌥Z), line numbers, full width, and text size. The same menu copies the whole file.
+
+For developers:
+- `npm run bench` measures opening, selecting, typing, saving, and idle cost in headless Chrome.
+- The plugin server has a new `save_settings` tool, which only the view can call. It keeps the view options in `settings.json`, next to the recovery drafts.
+
 ### Changed
-- New design, matched to Antigravity 2.43: its colors, code colors, rounded controls, thin scrollbars, and solid floating surfaces in light and dark. One toolbar stays in place in both modes, and a status bar shows the save state, cursor position, and length.
-- The Preview uses a readable column width (**Full width** turns it off), table columns never split words, and front matter shows as a small table.
-- Selecting text is lighter. Nothing is measured or drawn while you select or scroll; the Quote and Comment pill appears when you let go.
-- Images the Preview cannot load show as a labeled chip instead of a broken picture.
-- Files open faster. The view is about 40% smaller (it no longer bundles the MCP Apps SDK), and it sets up the editor, the Preview, and each language only when a file needs them.
-- A file is shown as soon as it is read; the check for a recovery draft happens right after, and editing starts when it is done.
-- Long Markdown files show their first screen at once and stream in the rest. When the file changes, the Preview replaces only the blocks that changed, so the page keeps its place.
+
+Behavior to know about:
+- Double-click in the Preview no longer selects a word. Drag across text to select it for Quote or Comment.
+- The Quote shortcut shown in Edit is now ⌥⌘L, because Antigravity can take ⌘L for itself.
+- ⌘F in the Preview searches the Preview instead of switching to Edit.
+
+Design:
+- Colors, code colors, rounded controls, and scrollbars match Antigravity 2.43, in light and dark. Menus and the Quote and Comment popup have a solid background.
+- One toolbar stays in place in both modes. A status bar shows the save state, cursor position, word count, and reading time.
+- The Preview has a readable column width, which **Full width** turns off. Front matter shows as a small table.
+- Wrapped lines keep their indent, and code blocks in the Preview wrap too.
+
+Speed:
+- Files open faster. The view is about 39% smaller, because it no longer bundles the MCP Apps SDK, and it sets up the editor, the Preview, and each language only when a file needs them.
+- A file is shown as soon as it is read. The check for a recovery draft comes right after, and editing starts when it is done.
+- Long Markdown files show their first screen at once and stream in the rest. When the file changes, only the changed blocks are replaced, so the page keeps its place.
+- Selecting text in the Preview is lighter. The Quote and Comment popup appears when you let go, and nothing is measured before that.
 - Typing no longer copies the whole document on every key, and recovery drafts store only the changed text.
 - Files over about 400 KB are checked for outside changes less often (up to every 15 seconds), and right away when you return to the pane.
 - The find bar no longer searches the whole file again each time the cursor moves.
 
-### Added
-- Double-click in the Preview to edit at that word. **E** also switches to Edit, and ⇧⌘V switches back and forth. Both modes keep your place.
-- Tick tasks in the Preview. The change is saved, and ⌘Z takes it back.
-- Find in the Preview (⌘F), with match case and whole word.
-- An outline of the headings, in both modes.
-- Formatting buttons for Markdown, with ⌘B, ⌘I, and ⌘K. Typing `*`, `_`, `` ` ``, or `~` over a selection wraps it.
-- View options: wrap lines (⌥Z), line numbers, full width, text size, and copy the whole file. They are remembered for every file.
-- Wrapped lines keep their indent, and code blocks in the Preview wrap too.
-- GitHub-style alerts (`> [!NOTE]` and the rest), links to headings, and a button that copies a table as Markdown.
-- `npm run bench` measures opening, selecting, typing, saving, and idle cost in headless Chrome.
-
 ### Fixed
-- Recovery drafts are no longer deleted without asking. Drafts older than 30 days, and all but the newest 200, used to be dropped the next time any file was edited. A draft now stays until you save or discard those edits.
+- **Recovery drafts are no longer deleted without asking.** Drafts older than 30 days, and all but the newest 200, used to be dropped the next time any file was edited. A draft now stays until you save or discard those edits.
 - A damaged `drafts.json` is set aside as `drafts-damaged-<time>.json` instead of being overwritten.
+- Quotes and comments from the Preview give the right lines. A selection that ended at the start of the next paragraph, as after a triple click, also counted that paragraph, and one line of a code block or paragraph was reported as the whole block. They now also include the rest of the sentence around the selection, so repeated words can be told apart.
+- Dragging a selection past the edge of the Preview no longer loses the Quote and Comment popup.
+- If Antigravity does not accept a comment, the comment box stays open with your note. Before, the note was lost.
+- While you write a comment in the Preview, the text it is about stays marked. Cancel brings the selection back.
+- Table columns no longer split words in the middle.
+- Links to a heading in the same file now work.
+- Images the Preview cannot load show as a labeled chip instead of a broken picture.
 
 ## [0.7.0] - 2026-11-24
 

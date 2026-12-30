@@ -15,13 +15,30 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 - **Autosave.** Changes are written 0.8 seconds after you stop typing, then read back to verify. ⌘S / Ctrl+S saves immediately.
 - **Outside changes sync in.** When an agent or another app changes the file, Edits picks it up within about 2 seconds (files over about 400 KB are checked less often, up to every 15 seconds, and whenever you return to the pane). If the disk changes while you have pending edits, you choose between **Use disk version** and **Keep mine**.
 - **Undo and redo.** ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Shift+Z) and toolbar buttons work across autosaves, including undoing an accidental Replace All.
-- **Markdown tools.** Formatting buttons and shortcuts (⌘B, ⌘I, ⌘K), an outline of the headings, and tasks you can tick in the Preview.
+- **Markdown tools.** Formatting buttons and shortcuts for bold, headings, lists, and more, an outline of the headings, and tasks you can tick in the Preview.
 - **View options.** Wrap lines (⌥Z), line numbers, reading width, and text size, remembered for every file.
 - **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds, in the Preview too; ⌥⌘F (Ctrl+Alt+F) adds replace.
 - **Quote and Comment.** Select text in Preview or Edit, then choose **Quote** or **Comment** in the popup. The selection, its line numbers, and the surrounding lines are attached to your next message in the conversation.
 - **Crash recovery.** Unsaved edits are kept in a private local file and restored when you reopen the file.
 
-Keyboard shortcuts are shown with macOS symbols; on Windows and Linux use Ctrl for ⌘ and Alt for ⌥.
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| Double-click or E (in Preview) | Edit, at the word you clicked |
+| ⇧⌘V | Switch between Preview and Edit |
+| ⌘F, ⌥⌘F | Find, find and replace |
+| ⌘B, ⌘I, ⇧⌘X, ⌘E, ⌘K | Bold, italic, strikethrough, code, link (in Edit) |
+| ⌥⌘1 to ⌥⌘3, ⌥⌘0 | Headings, plain text (in Edit) |
+| ⇧⌘7, ⇧⌘8, ⇧⌘9 | Numbered, bulleted, and task list (in Edit) |
+| ⇧⌘O | Outline |
+| ⌥Z | Wrap lines on or off |
+| ⌥⌘L, ⌥⌘M | Quote, Comment on the selected text (also Q and C in Preview) |
+| ⌘Z, ⇧⌘Z | Undo, redo |
+| ⌘S | Save now |
+| ⌥⌘/ or ? (in Preview) | Show all shortcuts |
+
+Shortcuts are shown with macOS symbols; on Windows and Linux use Ctrl for ⌘ and Alt for ⌥.
 
 ### File types
 
@@ -70,13 +87,13 @@ If you installed from a clone, run `node bin/cli.mjs <command>` from the clone.
 ### Limits
 
 - Files up to 10 MB of UTF-8 text. Edits refuses files with mixed line endings rather than change them.
-- Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs do.
+- Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs are shown.
 - Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.
-- Antigravity handles ⌘L and some other shortcuts itself, so use the Quote and Comment buttons.
+- Antigravity handles ⌘L and some other shortcuts itself. Use ⌥⌘L or the popup to quote.
 
 ## Updating
 
-Run the install command again. Then restart the plugin's server from **Customizations → Installed → Edits**, or restart Antigravity.
+Run the install command again. Then restart the plugin's server from **Customizations → Installed → Edits**, or restart Antigravity. Reopen files that were already open to see the new version.
 
 ## Uninstalling
 

@@ -421,7 +421,7 @@ e2e('double-clicking a word in the Preview edits at that word', async () => {
   await waitFor(`${V}.activeElement?.classList.contains('cm-content')`);
   await delay(200);
   const line = text.split('\n').findIndex(l => l.includes('**the target word**')) + 1;
-  assert.match(await page.eval(`${V}.getElementById('cursor').textContent`), new RegExp(`^Ln ${line}, `));
+  await waitFor(`${V}.getElementById('cursor').textContent.startsWith('Ln ${line}, ')`);
   const top = await page.eval(`${V}.querySelector('.cm-activeLine').getBoundingClientRect().top`);
   assert.ok(Math.abs(top - y) < 40, `the line stays where it was clicked (${top} for ${y})`);
   await type('X');
@@ -551,4 +551,113 @@ e2e('tables keep words whole, and alerts, images and front matter are shown', as
   assert.equal(await page.eval(`${V}.querySelector('.edits-image').textContent`), 'Chart');
   assert.equal(await page.eval(`(() => { const r = ${V}.createRange(); r.selectNodeContents(${V}.querySelector('#preview td')); return r.getClientRects().length; })()`), 1, 'the word is on one line');
   assert.equal(await page.eval(`${V}.querySelector('#preview h2').dataset.slug`), 'rich-title');
+});
+
+// Presses at one place `count` times, as a double or triple click does.
+async function clicks(expression, count, dx = 5) {
+  const box = await page.eval(`(() => { const r = ${expression}.getBoundingClientRect(); return { x: r.left + ${dx}, y: r.top + 10 }; })()`);
+  for (let i = 1; i <= count; i++) for (const type of ['mousePressed', 'mouseReleased'])
+    await page.call('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: i });
+}
+// Selects from one text to another in the Preview, by their first occurrence.
+// The frame gets the keyboard focus too, as from a real selection.
+const selectText = (from, to = from) => page.eval(`(() => { document.getElementById('view').contentWindow.focus(); const doc = ${V}, root = doc.getElementById('preview'), range = doc.createRange();
+  const find = text => { const w = doc.createTreeWalker(root, 4); while (w.nextNode()) { const at = w.currentNode.data.indexOf(text); if (at >= 0) return [w.currentNode, at]; } };
+  const a = find(${JSON.stringify(from)}), b = find(${JSON.stringify(to)}); range.setStart(...a); range.setEnd(b[0], b[1] + ${to.length});
+  doc.getSelection().removeAllRanges(); doc.getSelection().addRange(range); return true; })()`);
+const clearContext = () => page.eval('host.context = null; true');
+const quoted = async () => { await waitFor('!!host.context'); const text = await page.eval('host.context.content[0].text'); await clearContext(); return text.slice(text.lastIndexOf('<quote')); };
+
+e2e('selecting in the Preview quotes the right lines and the text around it', async () => {
+  await openFile('lines.md', '# Top\n\nfirst word and\nsecond word here\nthird word\n\nNext one.\n\n```js\nlet a;\nlet bravo;\nlet c;\n```\n\n- item one\n- item two\n\n| A | B |\n|---|---|\n| x1 | y1 |\n| x2 | y2 |\n');
+  // Inside one line of a paragraph, with what surrounds it.
+  await selectText('second'); await key('q', 'KeyQ');
+  let text = await quoted();
+  assert.match(text, /lines="4"/); assert.match(text, /<selection>second<\/selection>/);
+  assert.match(text, /<before>[^<]*first word and\s*<\/before>/); assert.match(text, /<after> word here/);
+  await selectText('bravo'); await key('q', 'KeyQ');
+  assert.match(await quoted(), /lines="11"/, 'a line in a code block');
+  await selectText('item one', 'item two'); await key('q', 'KeyQ');
+  assert.match(await quoted(), /lines="15-16"/);
+  await selectText('y1', 'x2'); await key('q', 'KeyQ');
+  assert.match(await quoted(), /lines="20-21"/);
+  // A selection that runs to the start of the next block does not include that block.
+  await page.eval(`(() => { const doc = ${V}, p = doc.querySelectorAll('#preview p'), r = doc.createRange(); r.setStart(p[0].firstChild, 0); r.setEnd(p[1], 0);
+    doc.getSelection().removeAllRanges(); doc.getSelection().addRange(r); return true; })()`);
+  await key('q', 'KeyQ');
+  text = await quoted();
+  assert.match(text, /lines="3-5"/); assert.match(text, /third word<\/selection>/);
+  // Everything, with ⌘A.
+  await key('a', 'KeyA', MOD); await key('q', 'KeyQ');
+  text = await quoted();
+  assert.match(text, /lines="1-21"/); assert.doesNotMatch(text, /Preview|Saved/);
+});
+
+e2e('the same shortcuts quote and comment in both modes', async () => {
+  await openFile('keys.md', '# Title\n\nSome text.\n');
+  await selectText('Some');
+  await key('¬', 'KeyL', MOD | 1);
+  assert.match(await quoted(), /lines="3"[\s\S]*<selection>Some<\/selection>/);
+  await click('#mode-edit'); await click('.cm-line'); await key('Home', 'Home'); await key('End', 'End', 8);
+  await waitFor(`!${V}.getElementById('selection').hidden`);
+  assert.match(await page.eval(`${V}.querySelector('#quote .edits-key').textContent`), /L$/);
+  await key('¬', 'KeyL', MOD | 1);
+  assert.match(await quoted(), /<selection># Title<\/selection>/);
+  await key('µ', 'KeyM', MOD | 1);
+  await waitFor(`!${V}.getElementById('composer').hidden`);
+});
+
+e2e('a comment keeps its selection when cancelled and its note when it fails', async () => {
+  await openFile('note.md', '# Title\n\nSome text.\n');
+  await selectText('Some text'); await key('c', 'KeyC');
+  await waitFor(`!${V}.getElementById('composer').hidden`);
+  assert.equal(await page.eval(`document.getElementById('view').contentWindow.CSS.highlights.has('edits-comment')`), true);
+  await key('Escape', 'Escape');
+  assert.equal(await page.eval(`${V}.getSelection().toString()`), 'Some text');
+  await key('c', 'KeyC');
+  await waitFor(`!${V}.getElementById('composer').hidden`);
+  await type('Keep me');
+  await page.eval('host.failContext = true');
+  await click('#composer-submit');
+  await waitFor(`${V}.getElementById('hint').textContent.includes('did not accept')`);
+  assert.equal(await page.eval(`${V}.getElementById('composer-input').value`), 'Keep me');
+  await page.eval('host.failContext = false; true');
+  await click('#composer-submit');
+  await waitFor('!!host.context && host.context.content[0].text.includes("<note>Keep me</note>")');
+  await waitFor(`${V}.getElementById('composer').hidden`);
+});
+
+e2e('a triple click in the editor quotes one line', async () => {
+  await openFile('triple.txt', 'one two\nthree\n');
+  await clicks(`${V}.querySelector('.cm-line')`, 3, 12);
+  await waitFor(`!${V}.getElementById('selection').hidden`);
+  await click('#quote');
+  assert.match(await quoted(), /lines="1"/);
+});
+
+e2e('formatting shortcuts and the shortcut list', async () => {
+  await openFile('fmt.md', 'one\ntwo\n');
+  await key('?', 'Slash', 8);
+  await waitFor(`!${V}.getElementById('shortcuts').hidden`);
+  assert.match(await page.eval(`${V}.getElementById('shortcuts').textContent`), /Strikethrough/);
+  await key('Escape', 'Escape');
+  assert.equal(await page.eval(`${V}.getElementById('shortcuts').hidden`), true);
+  await key('O', 'KeyO', MOD | 8);
+  await waitFor(`!${V}.getElementById('outline').hidden`);
+  await key('Escape', 'Escape');
+  await click('#mode-edit'); await click('.cm-line');
+  await key('2', 'Digit2', MOD | 1);
+  await waitFor(`${V}.querySelector('.cm-line').textContent === '## one'`);
+  await key('0', 'Digit0', MOD | 1);
+  await waitFor(`${V}.querySelector('.cm-line').textContent === 'one'`);
+  await key('a', 'KeyA', MOD); await key('7', 'Digit7', MOD | 8);
+  assert.match(await editorText(), /^1\. one\n2\. two/);
+  await key('9', 'Digit9', MOD | 8);
+  assert.match(await editorText(), /^- \[ \] one\n- \[ \] two/);
+  await key('9', 'Digit9', MOD | 8);
+  await click('.cm-line'); await key('Home', 'Home'); await key('End', 'End', 8);
+  await key('x', 'KeyX', MOD | 8);
+  await waitFor(`${V}.querySelector('.cm-line').textContent === '~~one~~'`);
+  await key('x', 'KeyX', MOD | 8); await key('e', 'KeyE', MOD);
+  await waitFor(`${V}.querySelector('.cm-line').textContent === '\`one\`'`);
 });

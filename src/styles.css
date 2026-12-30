@@ -152,6 +152,12 @@ button:focus-visible, textarea:focus-visible, .edits-task:focus-visible { outlin
 .edits-outline > button[data-depth="0"] { color: var(--foreground); font-weight: var(--font-weight-medium, 500); }
 .edits-outline > button[aria-current="true"] { background: var(--secondary); color: var(--foreground); }
 .edits-outline > p { margin: 0; padding: 6px 8px; color: var(--muted-foreground); }
+.edits-shortcuts { right: 8px; width: min(320px, calc(100% - 16px)); padding: 6px 14px 12px; outline: none; }
+.edits-shortcuts h2 { margin: 10px 0 4px; font-size: 12px; font-weight: var(--font-weight-medium, 500); color: var(--muted-foreground); }
+.edits-shortcuts dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; line-height: 20px; }
+.edits-shortcuts dd { margin: 0; text-align: end; color: var(--muted-foreground); white-space: nowrap; }
+.edits-shortcuts p { margin: 10px 0 0; color: var(--muted-foreground); }
+::highlight(edits-comment) { background-color: color-mix(in srgb, var(--link) 28%, transparent); }
 .edits-menu { right: 8px; width: 232px; }
 .edits-menu svg, .edits-menu i { width: 14px; flex-shrink: 0; }
 .edits-menu [aria-checked="false"] svg { visibility: hidden; }

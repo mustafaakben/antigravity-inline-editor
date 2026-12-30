@@ -28,7 +28,7 @@ const ui = {
   modes: $('modes'), modePreview: $('mode-preview'), modeEdit: $('mode-edit'), preview: $('preview'),
   toolbar: $('toolbar'), format: $('format'), outline: $('outline'), outlineToggle: $('outline-toggle'),
   menu: $('view-menu'), viewToggle: $('view-toggle'), wrap: $('set-wrap'), numbers: $('set-numbers'), wide: $('set-wide'),
-  size: $('size-reset'), sizeUp: $('size-up'), sizeDown: $('size-down'), copyAll: $('copy-all'), cursor: $('cursor'), stats: $('stats'),
+  size: $('size-reset'), sizeUp: $('size-up'), sizeDown: $('size-down'), copyAll: $('copy-all'), showShortcuts: $('show-shortcuts'), shortcuts: $('shortcuts'), cursor: $('cursor'), stats: $('stats'),
 };
 
 const state = {
@@ -447,12 +447,19 @@ function sourceLine(number, step) {
 function previewRange() {
   const selection = document.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  const range = selection.getRangeAt(0);
-  return ui.preview.contains(range.commonAncestorContainer) && !(range.startContainer === range.endContainer && !range.toString().trim()) ? range : null;
+  let range = selection.getRangeAt(0);
+  if (!ui.preview.contains(range.commonAncestorContainer)) {
+    // Dragged past the edge of the Preview: keep the part inside it.
+    if (!range.intersectsNode(ui.preview)) return null;
+    range = range.cloneRange();
+    if (!ui.preview.contains(range.startContainer)) range.setStart(ui.preview, 0);
+    if (!ui.preview.contains(range.endContainer)) range.setEnd(ui.preview, ui.preview.childNodes.length);
+  }
+  return range.startContainer === range.endContainer && !range.toString().trim() ? null : range;
 }
-// Where a selection starts and ends on screen. Only its two edge characters are measured: asking for
-// every rectangle of a long selection is slow.
-function edgeRect(range, atEnd) {
+// The first or last visible character of a selection, as { node, at }. A selection often ends at the
+// very start of the next block (a triple click does), which holds none of its text.
+function edgeCharacter(range, atEnd) {
   let node = atEnd ? range.endContainer : range.startContainer, offset = atEnd ? range.endOffset : range.startOffset;
   const walker = document.createTreeWalker(ui.preview, NodeFilter.SHOW_TEXT), step = () => atEnd ? walker.previousNode() : walker.nextNode();
   if (node.nodeType !== 3) {
@@ -470,22 +477,58 @@ function edgeRect(range, atEnd) {
     let at = atEnd ? offset - 1 : offset;
     while (at >= 0 && at < node.data.length && !node.data[at].trim()) at += atEnd ? -1 : 1;
     if (at < 0 || at >= node.data.length) continue;
-    const edge = document.createRange();
-    edge.setStart(node, at); edge.setEnd(node, at + 1);
-    return edge.getBoundingClientRect();
+    return { node, at };
   }
   return null;
 }
+// Where a selection starts or ends on screen. Only its two edge characters are measured: asking for
+// every rectangle of a long selection is slow.
+function edgeRect(range, atEnd) {
+  const found = edgeCharacter(range, atEnd);
+  if (!found) return null;
+  const edge = document.createRange();
+  edge.setStart(found.node, found.at); edge.setEnd(found.node, found.at + 1);
+  return edge.getBoundingClientRect();
+}
 const previewEnds = range => ({ backward: document.getSelection().direction === 'backward', start: edgeRect(range, false), end: edgeRect(range, true) });
-function previewSelection() {
-  const range = previewRange();
+// The source lines of a character in the Preview: its own line in a code block or a paragraph, and
+// otherwise the lines of the smallest block around it.
+function characterLines({ node, at }) {
+  const el = node.parentElement.closest('[data-line]'), range = el && preview.linesAt(el);
   if (!range) return null;
-  const text = document.getSelection().toString();
-  const first = preview.linesAt(range.startContainer), last = preview.linesAt(range.endContainer);
-  const total = sourceLines().length;
-  const startLine = first?.start || 1;
-  const endLine = Math.max(startLine, (last ?? first)?.end || startLine);
-  return { text, startLine: Math.min(startLine, total), endLine: Math.min(endLine, total), linePrefix: '', lineSuffix: '',
+  const code = node.parentElement.closest('pre code'), box = code ?? (el.matches('p') ? el : null);
+  if (!box) return range;
+  const before = document.createRange();
+  before.setStart(box, 0); before.setEnd(node, at);
+  const breaks = text => text.split('\n').length - 1;
+  const fenced = code && /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*(?:`{3,}|~{3,})/.test(sourceLines()[range.start - 1] ?? '');
+  // Line breaks in the source are kept in the text. If they do not add up, stay with the block.
+  if (!code && breaks(box.textContent.trimEnd()) !== range.end - range.start) return range;
+  const line = Math.min(range.end, range.start + (fenced ? 1 : 0) + breaks(before.toString()));
+  return { start: line, end: line };
+}
+function previewSelection() {
+  const range = previewRange(), from = range && edgeCharacter(range, false), to = range && edgeCharacter(range, true);
+  if (!from || !to) return null;
+  const selection = document.getSelection(), whole = selection.getRangeAt(0).compareBoundaryPoints(Range.START_TO_START, range) === 0 &&
+    selection.getRangeAt(0).compareBoundaryPoints(Range.END_TO_END, range) === 0;
+  const text = (whole ? selection.toString() : range.toString()).replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
+  if (!text) return null;
+  const first = characterLines(from), last = characterLines(to), total = sourceLines().length;
+  const startLine = Math.min(first?.start || 1, total);
+  let endLine = Math.min(Math.max(startLine, (last ?? first)?.end || startLine), total);
+  // A list item's lines include the blank ones after it.
+  while (endLine > startLine && !sourceLines()[endLine - 1].trim()) endLine--;
+  // The rest of the block on both sides tells repeated words apart.
+  const around = ({ node, at }, after) => {
+    const block = node.parentElement.closest('td, th, li, p, pre, h1, h2, h3, h4, h5, h6, [data-line]');
+    if (!block || !ui.preview.contains(block)) return '';
+    const rest = document.createRange();
+    rest.selectNodeContents(block);
+    if (after) rest.setStart(node, at + 1); else rest.setEnd(node, at);
+    return after ? rest.toString().trimEnd() : rest.toString().trimStart();
+  };
+  return { text, startLine, endLine, linePrefix: around(from, false), lineSuffix: around(to, true),
     lineBefore: sourceLine(startLine, -1), lineAfter: sourceLine(endLine, 1) };
 }
 
@@ -501,9 +544,14 @@ async function quote() {
     notice('Quote attached to your next message.');
 }
 
+// The Preview's selection moves into the comment box with the focus, so the text a comment is about is
+// marked meanwhile, and selected again afterwards.
+let commented = null;
 function openComposer() {
   const sel = currentSelection();
   if (!sel || !state.canAttach) return;
+  commented = state.mode === 'preview' ? previewRange().cloneRange() : null;
+  if (commented && window.Highlight) CSS.highlights.set('edits-comment', new Highlight(commented));
   const spot = selectionSpot();
   state.pendingComment = sel;
   hideSelection();
@@ -518,15 +566,29 @@ function openComposer() {
 function closeComposer(refocus = true) {
   if (ui.composer.hidden) return;
   ui.composer.hidden = true; state.pendingComment = null;
+  if (window.Highlight) CSS.highlights.delete('edits-comment');
   if (refocus && state.mode === 'edit') editor?.focus();
+  else if (refocus) {
+    ui.preview.focus({ preventScroll: true });
+    if (commented?.startContainer.isConnected && commented.endContainer.isConnected) {
+      const selection = document.getSelection();
+      selection.removeAllRanges(); selection.addRange(commented);
+    }
+  }
+  commented = null;
 }
 
 async function submitComment() {
   const sel = state.pendingComment, comment = ui.composerInput.value.trim();
-  if (!sel || !comment) return;
+  if (!sel || !comment || ui.submit.disabled) return;
+  // The box stays open until the comment is attached, so a failure never loses the note.
+  ui.submit.disabled = true;
+  const attached = await attach('comment', sel, formatComment({ name: state.file.name, sel, comment, unsaved: dirty() }));
+  ui.submit.disabled = false;
+  if (!attached || state.pendingComment !== sel) return;
   closeComposer();
-  if (await attach('comment', sel, formatComment({ name: state.file.name, sel, comment, unsaved: dirty() })))
-    notice('Comment attached to your next message.');
+  hideSelection();
+  notice('Comment attached to your next message.');
 }
 
 // The end of the selection the user is at: below the last line, or above the first one after
@@ -590,7 +652,28 @@ function updateStats() {
 
 // ---- Outline and view options ------------------------------------------------------------------
 
-const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle]];
+// What the keyboard shortcuts panel lists.
+const SHORTCUTS = [
+  ['Reading and editing', [['Edit at a word', 'Double-click'], ['Switch to Edit', 'E'], ['Preview or Edit', '⇧⌘V'], ['Outline', '⇧⌘O'],
+    ['Find', '⌘F'], ['Find and replace', '⌥⌘F'], ['Wrap lines', '⌥Z'], ['Save now', '⌘S'], ['Undo, redo', '⌘Z, ⇧⌘Z']]],
+  ['Selected text', [['Quote', 'Q or ⌥⌘L'], ['Comment', 'C or ⌥⌘M']]],
+  ['Markdown', [['Bold, italic', '⌘B, ⌘I'], ['Strikethrough', '⇧⌘X'], ['Code', '⌘E'], ['Link', '⌘K'], ['Heading 1, 2, 3', '⌥⌘1, ⌥⌘2, ⌥⌘3'],
+    ['Plain text', '⌥⌘0'], ['Numbered list', '⇧⌘7'], ['Bulleted list', '⇧⌘8'], ['Task list', '⇧⌘9']]],
+];
+function fillShortcuts() {
+  const make = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
+  ui.shortcuts.replaceChildren(...SHORTCUTS.filter(([title]) => state.markdown || title !== 'Markdown').flatMap(([title, rows]) => {
+    const list = document.createElement('dl');
+    // Single keys and the Preview exist only for Markdown files.
+    for (const [label, combo] of rows) {
+      if (!state.markdown && ['Edit at a word', 'Switch to Edit', 'Preview or Edit', 'Outline'].includes(label)) continue;
+      list.append(make('dt', label), make('dd', keys(state.markdown ? combo : combo.replace(/^[A-Z] or /, ''))));
+    }
+    return [make('h2', title), list];
+  }), ...(state.markdown ? [make('p', 'E, Q, and C work in the Preview.')] : []));
+}
+
+const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle], [ui.shortcuts, ui.viewToggle]];
 function closePopovers() {
   for (const [el, button] of popovers) if (!el.hidden) { el.hidden = true; button.setAttribute('aria-expanded', 'false'); }
 }
@@ -599,9 +682,10 @@ function togglePopover(el, button) {
   closePopovers(); hideSelection();
   if (!open) return;
   if (el === ui.outline) fillOutline();
+  if (el === ui.shortcuts) fillShortcuts();
   el.hidden = false; button.setAttribute('aria-expanded', 'true');
   const current = el.querySelector('[aria-current="true"]') ?? el.querySelector('button:not([hidden])');
-  current?.scrollIntoView({ block: 'nearest' }); current?.focus({ preventScroll: true });
+  current?.scrollIntoView({ block: 'nearest' }); (current ?? el).focus({ preventScroll: true });
 }
 function fillOutline() {
   const headings = outlineOf(currentText()), lowest = Math.min(...headings.map(heading => heading.level));
@@ -719,7 +803,7 @@ function openFind() {
 }
 ui.format.addEventListener('click', event => { const button = event.target.closest('[data-format]'); if (button) editor?.format(button.dataset.format); });
 for (const [el, button] of popovers) {
-  button.addEventListener('click', () => togglePopover(el, button));
+  if (el !== ui.shortcuts) button.addEventListener('click', () => ui.shortcuts.hidden || el !== ui.menu ? togglePopover(el, button) : closePopovers());
   el.addEventListener('keydown', event => {
     const items = [...el.querySelectorAll('button:not([hidden], :disabled)')], at = items.indexOf(document.activeElement);
     if (event.key === 'Escape') { closePopovers(); button.focus(); }
@@ -733,6 +817,7 @@ for (const [key, el] of [['wrap', ui.wrap], ['numbers', ui.numbers], ['wide', ui
 ui.sizeUp.addEventListener('click', () => changeSetting('size', Math.min(8, settings.size + 1)));
 ui.sizeDown.addEventListener('click', () => changeSetting('size', Math.max(-3, settings.size - 1)));
 ui.size.addEventListener('click', () => changeSetting('size', 0));
+ui.showShortcuts.addEventListener('click', () => togglePopover(ui.shortcuts, ui.viewToggle));
 ui.copyAll.addEventListener('click', () => { closePopovers(); copy(currentText()); });
 // Selecting with the pointer: wait for the release before showing the pill.
 window.addEventListener('pointerdown', event => {
@@ -784,7 +869,9 @@ window.addEventListener('keydown', event => {
   if (state.mode !== 'preview' || !ui.composer.hidden || event.target.closest?.('input, textarea, .edits-popover')) return;
   const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
   if (mod && !event.altKey && !event.shiftKey && key === 'z' && ticked) { event.preventDefault(); ticked--; editor.undo(); return; }
+  if (mod && !event.altKey && !event.shiftKey && key === 'a') { event.preventDefault(); document.getSelection().selectAllChildren(ui.preview); return; }
   if (mod || event.altKey) return;
+  if (key === '?' && state.loaded) { event.preventDefault(); togglePopover(ui.shortcuts, ui.viewToggle); return; }
   if (key === 'e' && state.loaded) { event.preventDefault(); setMode('edit'); return; }
   if ((key !== 'c' && key !== 'q') || !previewRange()) return;
   event.preventDefault();
@@ -812,6 +899,8 @@ ui.composerInput.addEventListener('keydown', event => {
   else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitComment(); }
 });
 window.addEventListener('keydown', event => {
+  // The comment box keeps its keys, and AltGr (Ctrl+Alt on Windows) types characters.
+  if (!ui.composer.hidden || event.getModifierState('AltGraph')) return;
   if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyZ') {
     event.preventDefault(); event.stopImmediatePropagation();
     return changeSetting('wrap', !settings.wrap);
@@ -820,12 +909,17 @@ window.addEventListener('keydown', event => {
     event.preventDefault(); event.stopImmediatePropagation();
     return setMode(state.mode === 'edit' ? 'preview' : 'edit');
   }
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyO' && state.markdown && state.loaded) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    return togglePopover(ui.outline, ui.outlineToggle);
+  }
   if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
-  const action = event.altKey ? ({ KeyM: 'comment', KeyF: 'replace' })[event.code] :
+  const action = event.altKey ? ({ KeyM: 'comment', KeyL: 'quote', KeyF: 'replace', Slash: 'shortcuts' })[event.code] :
     ({ f: 'find', s: 'save', l: 'quote' })[event.key.toLowerCase()];
   if (!action) return;
-  if ((action === 'quote' || action === 'comment') && !(editor?.hasFocus && editor.hasSelection)) return;
+  if ((action === 'quote' || action === 'comment') && !(state.mode === 'preview' ? previewRange() : editor?.hasFocus && editor.hasSelection)) return;
   event.preventDefault(); event.stopImmediatePropagation();
+  if (action === 'shortcuts') { if (state.loaded) togglePopover(ui.shortcuts, ui.viewToggle); return; }
   if (action === 'find' && state.mode === 'preview') { if (state.loaded) openFind(); return; }
   if (action === 'replace' && state.mode === 'preview') setMode('edit');
   if (action === 'find' || action === 'replace') editor?.openSearch({ replace: action === 'replace' });

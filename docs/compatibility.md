@@ -7,6 +7,7 @@
 | OS | Antigravity | Status | Evidence |
 |---|---|---|---|
 | macOS 27.2 (Apple silicon) | 2.35.1 | Partly tested live | Live: plugin discovered and its server started after an app restart; supported files open in Edits; Markdown Preview; Quote and Comment from Preview attach to the next message and reach the model; the old 0.6 service is removed by `install`. Browser: load, autosave, CRLF and BOM kept, disk sync, conflicts, undo across saves, find, Quote, crash recovery, Preview, read-only mode. CI: unit tests. |
+| macOS 27.3 (Apple silicon) | 2.43.1 | Partly tested live | Unreleased version. Live: files open in the redesigned view, and the Markdown Preview renders. Browser: as below, plus double-click to edit, ticking tasks, outline, Find in Preview, formatting, and saved view options. CI: unit and browser tests. |
 | Windows | 2.34 or newer | Not tested live | The plugin uses no OS-specific code. CI: unit tests and install round trip. |
 | Linux | 2.34 or newer | Not tested live | As Windows. |
 

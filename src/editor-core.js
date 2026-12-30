@@ -111,8 +111,15 @@ function changeLines(view, next) {
   return true;
 }
 const LIST = /^(\s*)(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/;
+// Makes the lines headings of one level, or plain text when they already are.
+const setHeading = (view, level) => changeLines(view, texts => {
+  const prefix = "#".repeat(level) + " ", on = !level || texts.every(text => text.startsWith(prefix));
+  return text => (on ? "" : prefix) + text.replace(/^#{1,6}\s+/, "");
+});
 const FORMATS = {
   bold: view => toggleMark(view, "**"), italic: view => toggleMark(view, "*"), code: view => toggleMark(view, "`"), link: insertLink,
+  strike: view => toggleMark(view, "~~"),
+  ...Object.fromEntries([1, 2, 3].map(level => [`heading${level}`, view => setHeading(view, level)])), text: view => setHeading(view, 0),
   // Each press goes one level down: text, #, ##, ###, text.
   heading: view => changeLines(view, ([first]) => {
     const level = /^(#{1,6})\s/.exec(first ?? "")?.[1].length ?? 0, prefix = level >= 3 ? "" : `${"#".repeat(level + 1)} `;
@@ -121,6 +128,11 @@ const FORMATS = {
   list: view => changeLines(view, texts => {
     const on = texts.every(text => /^\s*[-*+]\s+(?!\[[ xX]\]\s)/.test(text));
     return text => text.replace(LIST, on ? "$1" : "$1- ");
+  }),
+  numbered: view => changeLines(view, texts => {
+    const on = texts.every(text => /^\s*\d+[.)]\s/.test(text));
+    let number = 0;
+    return text => text.replace(LIST, on ? "$1" : (_, indent) => `${indent}${++number}. `);
   }),
   task: view => changeLines(view, texts => {
     const on = texts.every(text => /^\s*[-*+]\s+\[[ xX]\]\s/.test(text));
@@ -165,7 +177,9 @@ function create({ parent, markdown = false, wrap = true, uri = "", text = "", on
     ...(markdown ? [wrapSelection] : []), search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
-      ...(markdown ? [["Mod-b", "bold"], ["Mod-i", "italic"], ["Mod-k", "link"]].map(([key, format]) =>
+      ...(markdown ? [["Mod-b", "bold"], ["Mod-i", "italic"], ["Mod-k", "link"], ["Mod-e", "code"], ["Mod-Shift-x", "strike"],
+        ["Mod-Alt-0", "text"], ["Mod-Alt-1", "heading1"], ["Mod-Alt-2", "heading2"], ["Mod-Alt-3", "heading3"],
+        ["Mod-Shift-7", "numbered"], ["Mod-Shift-8", "list"], ["Mod-Shift-9", "task"]].map(([key, format]) =>
         ({ key, preventDefault: true, run: FORMATS[format] })) : []),
       indentWithTab, ...searchKeymap,
     ])),
@@ -291,7 +305,6 @@ function create({ parent, markdown = false, wrap = true, uri = "", text = "", on
       const { main } = view.state.selection, line = view.state.doc.lineAt(main.head);
       return { line: line.number, column: main.head - line.from + 1, selected: main.to - main.from };
     },
-    sliceSelection() { const { from, to } = view.state.selection.main; return view.state.sliceDoc(from, to); },
     format(name) { FORMATS[name](view); view.focus(); },
     setWrap(value) {
       if (wrapped === value) return;

@@ -77,9 +77,9 @@ test('removeLegacy uninstalls the old service and deletes the app copy, keeping 
 });
 
 test('legacyDir matches the folders version 0.6 used', () => {
-  assert.equal(legacyDir({ env: {}, platform: 'darwin', home: '/Users/a' }), '/Users/a/Library/Application Support/antigravity-inline-editor');
+  assert.equal(legacyDir({ env: {}, platform: 'darwin', home: '/Users/a' }), join('/Users/a', 'Library', 'Application Support', 'antigravity-inline-editor'));
   assert.equal(legacyDir({ env: { LOCALAPPDATA: 'C:\\L' }, platform: 'win32', home: 'C:\\U' }), join('C:\\L', 'antigravity-inline-editor'));
-  assert.equal(legacyDir({ env: {}, platform: 'linux', home: '/home/a' }), '/home/a/.local/share/antigravity-inline-editor');
+  assert.equal(legacyDir({ env: {}, platform: 'linux', home: '/home/a' }), join('/home/a', '.local', 'share', 'antigravity-inline-editor'));
 });
 
 test('versions agree across package.json, the plugin manifest, the server, and the view', async () => {
