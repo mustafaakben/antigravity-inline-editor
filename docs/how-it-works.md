@@ -32,7 +32,7 @@ the view (JSON-RPC over postMessage, src/host.js):
 
 - Speaks MCP over stdio (newline-delimited JSON-RPC 2.0) with no dependencies, so the plugin folder needs no `node_modules`.
 - `edit_file` is the file-viewer tool. Antigravity hides it from the model. It just echoes the file it was opened with.
-- `load_draft`, `save_draft`, and `clear_draft` are callable only by the view (`visibility: ["app"]`). View frames have no lasting storage, so recovery drafts live in `${PLUGIN_DATA}/drafts.json` (`~/.gemini/antigravity/plugin_data/inline-editor/`), written atomically with owner-only permissions.
+- `load_draft`, `save_draft`, and `clear_draft` are callable only by the view (`visibility: ["app"]`). View frames have no lasting storage, so recovery drafts live in `${PLUGIN_DATA}/drafts.json` (`~/.gemini/antigravity/plugin_data/inline-editor/`), written atomically with owner-only permissions. The server never drops a draft for its age or number; only `clear_draft` removes one, after the user saves or discards the edits. A damaged file is renamed to `drafts-damaged-<time>.json`.
 - The view receives an opaque URI, not the file's path, so drafts are keyed by file name plus a fingerprint of the exact disk contents they were based on. A draft holds only the changed region of that version. It is offered again only when the file on disk is unchanged since.
 - `INLINE_EDITOR_HTML` can point the server at another build of the view, for development. Antigravity fetches the view fresh each time a file opens.
 

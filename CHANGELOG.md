@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - `npm run bench` measures opening, typing, saving, and idle cost in headless Chrome.
 
+### Fixed
+- Recovery drafts are no longer deleted without asking. Drafts older than 30 days, and all but the newest 200, used to be dropped the next time any file was edited. A draft now stays until you save or discard those edits.
+- A damaged `drafts.json` is set aside as `drafts-damaged-<time>.json` instead of being overwritten.
+
 ## [0.7.0] - 2026-11-24
 
 Edits is now an Antigravity plugin. Antigravity 2.33 stopped opening the local debugging port that versions 0.6 and earlier attached through, so those versions no longer work with current Antigravity.

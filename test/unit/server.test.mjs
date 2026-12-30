@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, DraftStore, TOOLS, EXTENSIONS, UI_URI, MIME } from '../../plugin/server.mjs';
@@ -89,4 +89,31 @@ test('invalid draft arguments are reported as tool errors', async () => withStor
 test('concurrent saves keep every draft', async () => withStore(async store => {
   await Promise.all(Array.from({ length: 20 }, (_, i) => store.save(`f${i}.md`, 'h', `d${i}`)));
   for (let i = 0; i < 20; i++) assert.equal((await store.load(`f${i}.md`, 'h')).draft, `d${i}`);
+}));
+
+test('drafts are kept however old or many they are', async () => withStore(async (store, dir) => {
+  const year = 365 * 24 * 60 * 60 * 1000;
+  const old = Object.fromEntries(Array.from({ length: 250 }, (_, i) =>
+    [DraftStore.key(`old${i}.md`, 'h'), { name: `old${i}.md`, baseHash: 'h', draft: `d${i}`, position: {}, updatedAt: Date.now() - year - i }]));
+  await writeFile(join(dir, 'drafts.json'), JSON.stringify({ version: 1, drafts: old }));
+  await store.save('new.md', 'h', 'new');
+  await store.clear('new.md', 'h');
+  for (let i = 0; i < 250; i++) assert.equal((await store.load(`old${i}.md`, 'h'))?.draft, `d${i}`);
+}));
+
+test('a damaged drafts file is set aside, not overwritten', async () => {
+  for (const damaged of ['{"version":1,"drafts":{"a', 'null', '{"drafts":[]}']) await withStore(async (store, dir) => {
+    await writeFile(join(dir, 'drafts.json'), damaged);
+    await store.save('new.md', 'h', 'new');
+    assert.equal((await store.load('new.md', 'h')).draft, 'new');
+    const aside = (await readdir(dir)).filter(name => name.startsWith('drafts-damaged-'));
+    assert.equal(aside.length, 1);
+    assert.equal(await readFile(join(dir, aside[0]), 'utf8'), damaged);
+  });
+});
+
+test('a drafts file that cannot be read is left alone', async () => withStore(async (store, dir) => {
+  await mkdir(join(dir, 'drafts.json')); // Reading a folder fails with an error other than "missing".
+  await assert.rejects(store.save('new.md', 'h', 'new'));
+  assert.deepEqual(await readdir(dir), ['drafts.json']);
 }));

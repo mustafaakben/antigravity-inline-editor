@@ -29,8 +29,6 @@ export const EXTENSIONS = [
 ];
 
 const MAX_DRAFT_BYTES = 10 * 1024 * 1024;
-const MAX_DRAFTS = 200;
-const DRAFT_TTL = 30 * 24 * 60 * 60 * 1000;
 
 const app = visibility => ({ ui: { visibility } });
 export const TOOLS = [
@@ -78,14 +76,22 @@ export function dataDir(env = process.env) {
 }
 
 // Recovery drafts, keyed by file name and a hash of the file version they were based on, because
-// file views receive an opaque per-view URI rather than the file's path.
+// file views receive an opaque per-view URI rather than the file's path. A draft may be the only copy
+// of someone's text, so none is ever dropped for its age or number: only clear() removes one.
 export class DraftStore {
   constructor(directory) { this.file = join(directory, 'drafts.json'); this.directory = directory; this.queue = Promise.resolve(); }
   async #read() {
+    let text;
+    // Any failure but a missing file must stop the caller, or its next write would replace the drafts.
+    try { text = await readFile(this.file, 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
     try {
-      const value = JSON.parse(await readFile(this.file, 'utf8'));
-      return value && typeof value === 'object' && value.drafts && typeof value.drafts === 'object' ? value.drafts : {};
-    } catch { return {}; }
+      const { drafts } = JSON.parse(text);
+      if (drafts && typeof drafts === 'object' && !Array.isArray(drafts)) return drafts;
+    } catch { /* damaged */ }
+    // Set a damaged file aside for the user instead of overwriting it.
+    await rename(this.file, join(this.directory, `drafts-damaged-${Date.now()}.json`));
+    return {};
   }
   async #write(drafts) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
@@ -120,9 +126,7 @@ export class DraftStore {
     return this.#exclusive(async () => {
       const drafts = await this.#read();
       drafts[key] = { name, baseHash, ...body, position: clean, updatedAt: now };
-      const kept = Object.entries(drafts).filter(([, entry]) => now - (entry?.updatedAt ?? 0) < DRAFT_TTL)
-        .sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, MAX_DRAFTS);
-      await this.#write(Object.fromEntries(kept));
+      await this.#write(drafts);
       return true;
     });
   }
