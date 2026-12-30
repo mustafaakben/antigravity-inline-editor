@@ -11,13 +11,14 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 
 ## Features
 
-- **Edit in place.** Supported files open in Edits in the side panel. Markdown opens in **Preview**, with an **Edit** button to switch to the editor. Double-click a word in the Preview to edit right there. Code gets line numbers and syntax colors, and follows the app's light and dark themes.
+- **Edit in place.** Supported files open in Edits in the side panel. Code gets line numbers and syntax colors, and follows the app's light and dark themes.
+- **Write in the Preview.** Markdown opens as a finished page that you can type in. `# ` turns the line into a heading and `**bold**` turns bold as you write. The marks hide when the cursor leaves and come back when you return. The file stays plain Markdown, and **Edit** shows it as it is.
 - **Autosave.** Changes are written 0.8 seconds after you stop typing, then read back to verify. ⌘S / Ctrl+S saves immediately.
 - **Outside changes sync in.** When an agent or another app changes the file, Edits picks it up within about 2 seconds (files over about 400 KB are checked less often, up to every 15 seconds, and whenever you return to the pane). If the disk changes while you have pending edits, you choose between **Use disk version** and **Keep mine**.
 - **Undo and redo.** ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Shift+Z) and toolbar buttons work across autosaves, including undoing an accidental Replace All.
 - **Markdown tools.** Formatting buttons and shortcuts for bold, headings, lists, and more, an outline of the headings, and tasks you can tick in the Preview.
 - **View options.** Wrap lines (⌥Z), line numbers, reading width, and text size, remembered for every file.
-- **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds, in the Preview too; ⌥⌘F (Ctrl+Alt+F) adds replace.
+- **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds and ⌥⌘F (Ctrl+Alt+F) adds replace, in the Preview too.
 - **Quote and Comment.** Select text in Preview or Edit, then choose **Quote** or **Comment** in the popup. The selection, its line numbers, and the surrounding lines are attached to your next message in the conversation.
 - **Crash recovery.** Unsaved edits are kept in a private local file and restored when you reopen the file.
 
@@ -25,18 +26,18 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 
 | Shortcut | Action |
 |---|---|
-| Double-click or E (in Preview) | Edit, at the word you clicked |
 | ⇧⌘V | Switch between Preview and Edit |
+| ⌘-click (in Preview) | Open a link |
 | ⌘F, ⌥⌘F | Find, find and replace |
-| ⌘B, ⌘I, ⇧⌘X, ⌘E, ⌘K | Bold, italic, strikethrough, code, link (in Edit) |
-| ⌥⌘1 to ⌥⌘3, ⌥⌘0 | Headings, plain text (in Edit) |
-| ⇧⌘7, ⇧⌘8, ⇧⌘9 | Numbered, bulleted, and task list (in Edit) |
+| ⌘B, ⌘I, ⇧⌘X, ⌘E, ⌘K | Bold, italic, strikethrough, code, link |
+| ⌥⌘1 to ⌥⌘3, ⌥⌘0 | Headings, plain text |
+| ⇧⌘7, ⇧⌘8, ⇧⌘9 | Numbered, bulleted, and task list |
 | ⇧⌘O | Outline |
 | ⌥Z | Wrap lines on or off |
-| ⌥⌘L, ⌥⌘M | Quote, Comment on the selected text (also Q and C in Preview) |
+| ⌥⌘L, ⌥⌘M | Quote, Comment on the selected text |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘S | Save now |
-| ⌥⌘/ or ? (in Preview) | Show all shortcuts (also the **?** button) |
+| ⌥⌘/ | Show all shortcuts (also the **?** button) |
 
 Shortcuts are shown with macOS symbols; on Windows and Linux use Ctrl for ⌘ and Alt for ⌥.
 
@@ -75,7 +76,7 @@ If Antigravity was already open, **quit and reopen it once** so it starts the pl
 
 ## Usage
 
-Open a supported file in the side panel. Markdown opens in Preview; choose **Edit** to change it. The status at the bottom reads **Saving…** while a write is pending and **Saved** once it is on disk.
+Open a supported file in the side panel. Markdown opens in Preview; click anywhere to write, or choose **Edit** for the plain Markdown. The status at the bottom reads **Saving…** while a write is pending and **Saved** once it is on disk.
 
 ```sh
 antigravity-inline-editor status      # plugin version, Antigravity version, leftovers from 0.6
@@ -87,6 +88,7 @@ If you installed from a clone, run `node bin/cli.mjs <command>` from the clone.
 ### Limits
 
 - Files up to 10 MB of UTF-8 text. Edits refuses files with mixed line endings rather than change them.
+- In the Preview, tables and front matter show their Markdown while the cursor is in them. Line breaks inside a paragraph show as line breaks.
 - Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs are shown.
 - Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.
 - Antigravity handles ⌘L and some other shortcuts itself. Use ⌥⌘L or the popup to quote.

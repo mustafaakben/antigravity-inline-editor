@@ -6,7 +6,11 @@ const json = () => require('@codemirror/lang-json').json();
 const python = () => require('@codemirror/lang-python').python();
 const css = () => require('@codemirror/lang-css').css();
 const html = () => require('@codemirror/lang-html').html();
-const markdown = () => require('@codemirror/lang-markdown').markdown();
+// With GitHub's additions (tables, tasks, strikethrough) and colors inside code blocks.
+const markdown = () => {
+  const { markdown, markdownLanguage } = require('@codemirror/lang-markdown');
+  return markdown({ base: markdownLanguage, codeLanguages: languageForFence });
+};
 
 const byExtension = {
   js: () => js({}), mjs: () => js({}), cjs: () => js({}), jsx: () => js({ jsx: true }),
@@ -22,10 +26,10 @@ export function languageForFile(name) {
   return Object.hasOwn(byExtension, ext) ? byExtension[ext]() : [];
 }
 
-const parsers = new Map();
-export function parserForFence(info) {
-  const name = info.toLowerCase();
+const languages = new Map();
+function languageForFence(info) {
+  const name = info.trim().split(/\s/)[0].toLowerCase();
   if (!Object.hasOwn(byFence, name)) return null;
-  if (!parsers.has(name)) parsers.set(name, byFence[name]().language.parser);
-  return parsers.get(name);
+  if (!languages.has(name)) languages.set(name, byFence[name]().language);
+  return languages.get(name);
 }

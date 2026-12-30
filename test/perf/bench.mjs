@@ -1,5 +1,5 @@
 // Performance benchmark of the Edits view in headless Chrome, using the e2e mock host.
-// Run: npm run bench [-- --view=<editor.html> --server=<server.mjs> --json=<out>]
+// Run: npm run bench [-- --file=<part of a name> --view=<editor.html> --server=<server.mjs> --json=<out>]
 // Compare two builds by running it once for each, one after the other (never in parallel).
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -26,6 +26,7 @@ const section = i => `## Section ${i}\n\nSome **bold** text with a [link](https:
   `\`\`\`ts\nexport function f${i}(a: number, b = "x${i}"): string {\n  // comment ${i}\n  return [a, b].map(v => String(v)).join(",") + \`${i}\`;\n}\n\`\`\`\n\n| a | b |\n|---|---|\n| ${i} | cell |\n\n`;
 const fill = (make, bytes) => { let out = ''; for (let i = 0; out.length < bytes; i++) out += make(i); return out; };
 const code = i => `export function handler${i}(request: Request, limit = ${i}): string {\n  const value = request.url + "path/${i}"; // note ${i}\n  return value.slice(0, limit);\n}\n\n`;
+const only = option('file', '');
 const FILES = {
   'small.md': fill(section, 4e3), 'long.md': fill(section, 300e3),
   'small.ts': fill(code, 4e3), 'big.ts': fill(code, 2e6),
@@ -78,7 +79,7 @@ try {
       const r = await fetch('/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'resources/read', params: { uri: 'ui://inline-editor/editor.html' } }) }).then(r => r.json());
       frame.contentDocument.documentElement.dataset.old = '1';
       frame.srcdoc = r.result.contents[0].text;
-      const selector = /\\.md$/.test(name) ? '#preview h2' : '.cm-line';
+      const selector = /\\.md$/.test(name) ? '#preview h2, .edits-h2' : '.cm-line';
       for (;;) {
         await new Promise(requestAnimationFrame);
         const doc = frame.contentDocument;
@@ -90,7 +91,7 @@ try {
   })()`);
   const median = list => list.toSorted((a, b) => a - b)[list.length >> 1];
   results['page size (KB)'] = (await readFile(viewPath)).length / 1024;
-  for (const [name, text] of Object.entries(FILES)) {
+  for (const [name, text] of Object.entries(FILES).filter(([name]) => name.includes(only))) {
     const uri = `antigravity-file://bench/${name}`;
     await run(`host.disk.set(${JSON.stringify(uri)}, ${JSON.stringify(Buffer.from(text).toString('base64'))}); true`);
     const times = [], cpu = [];
@@ -113,10 +114,10 @@ try {
 
     if (name.endsWith('.md')) {
       // An agent edits the file while it is on screen, as the view picks it up.
-      const edited = text.replace('in paragraph 5.', 'in paragraph five.');
+      const edited = text.replace('in paragraph 1.', 'in paragraph one.');
       await run(`(async () => { host.disk.set(${JSON.stringify(uri)}, ${JSON.stringify(Buffer.from(edited).toString('base64'))}); return true; })()`);
       before = await metrics();
-      await run(`(async () => { while (!frame.contentDocument.getElementById('preview').textContent.includes('in paragraph five.')) await new Promise(r => setTimeout(r, 20)); })()`);
+      await run(`(async () => { while (!(frame.contentDocument.getElementById('preview') ?? frame.contentDocument.querySelector('.cm-content')).textContent.includes('in paragraph one.')) await new Promise(r => setTimeout(r, 20)); })()`);
       await delay(300);
       results[`outside edit ${name}: script + layout (ms)`] = work(before, await metrics());
     }
@@ -124,7 +125,7 @@ try {
     // Selecting: drag the mouse down over the text, as a person does, then let go.
     const drag = async mode => {
       const mouse = (type, x, y) => call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 });
-      await run(`(async () => { frame.contentDocument.querySelector(${JSON.stringify(mode === 'preview' ? '#preview' : '.cm-scroller')}).scrollTop = 0; await new Promise(r => setTimeout(r, 200)); return true; })()`);
+      await run(`(async () => { [...frame.contentDocument.querySelectorAll('#preview, .cm-scroller')].find(el => el.clientHeight).scrollTop = 0; await new Promise(r => setTimeout(r, 200)); return true; })()`);
       const from = await metrics();
       await mouse('mousePressed', 200, 90);
       for (let i = 0; i < DRAGS; i++) { await mouse('mouseMoved', 200 + (i % 20) * 12, 90 + i * 9); await delay(16); }
@@ -134,14 +135,13 @@ try {
       await mouse('mousePressed', 200, 90); await mouse('mouseReleased', 200, 90);
     };
     if (name.endsWith('.md')) await drag('preview');
-    if (name.endsWith('.md')) {
-      // The same with a selection that reaches far down the document, one step per frame.
-      await run(`(() => { const doc = frame.contentDocument, el = doc.querySelector('#preview p'); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 })); return true; })()`);
+    if (name.endsWith('.md') && await run(`!frame.contentDocument.getElementById('preview')`)) {
+      // Writing in the Preview itself, inside a paragraph.
+      await run(`(() => { frame.contentWindow.focus(); frame.contentDocument.querySelector('.cm-content').focus(); return true; })()`);
       const from = await metrics();
-      await run(`(async () => { const doc = frame.contentDocument, all = [...doc.querySelectorAll('#preview p')], first = all[0].firstChild;
-        for (let i = 0; i < ${DRAGS}; i++) { const last = all[Math.floor((i + 1) * (all.length - 1) / ${DRAGS})]; doc.getSelection().setBaseAndExtent(first, 0, last, 1); await new Promise(requestAnimationFrame); } return true; })()`);
-      results[`select far in preview ${name}: script + layout per move (ms)`] = work(from, await metrics()) / DRAGS;
-      await run(`(() => { const w = frame.contentWindow; w.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); w.document.getSelection().removeAllRanges(); return true; })()`);
+      for (let i = 0; i < KEYS; i++) { await call('Input.insertText', { text: 'y' }); await delay(30); }
+      results[`type in preview ${name}: script + layout per key (ms)`] = work(from, await metrics()) / KEYS;
+      await delay(1500);
     }
 
     // Typing: the main-thread cost of each key, then the traffic until the edit is saved.

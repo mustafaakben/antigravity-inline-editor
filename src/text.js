@@ -92,6 +92,9 @@ export function outlineOf(text) {
   return headings;
 }
 
+// The address of a heading in links like [Setup](#setup), as on GitHub.
+export const slugOf = text => text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
+
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+(?:['’.,-][\p{L}\p{N}]+)*/gu;
 export function countWords(text) {
   let count = 0;

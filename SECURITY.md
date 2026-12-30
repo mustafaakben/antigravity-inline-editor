@@ -15,6 +15,6 @@ Please report vulnerabilities privately through GitHub's **Report a vulnerabilit
 - **View options.** `settings.json` in the same folder holds only the wrap, line number, width, and text size choices. The server checks every value before storing it or putting it into the view.
 - **The conversation.** Quote and Comment attach the selected text, with nearby lines, to your next message, only when you choose them.
 - **Network.** The view's security policy blocks network requests. Its only outside resource is the Google Sans web font from `fonts.googleapis.com` and `fonts.gstatic.com`, the same address Antigravity loads it from, and only when Antigravity uses that font. The server makes no requests. Installing with npx downloads this package from GitHub.
-- **Markdown Preview.** Raw HTML in documents is shown as text, not rendered, and links open outside the view only for `http` and `https`.
+- **Markdown Preview.** Raw HTML in documents is shown as text, not rendered, and links open outside the view only for `http` and `https`, on ⌘-click (Ctrl+click), or on a plain click in a read-only file.
 
 Version 0.6 and earlier connected to Antigravity's debugging port. Version 0.7 does not, and `install` removes the old background host.

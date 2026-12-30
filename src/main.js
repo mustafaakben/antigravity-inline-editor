@@ -4,7 +4,7 @@
 // the user's next message as model context.
 import { createHost, applyTheme, applyStyleVariables, applyFontCss } from './host.js';
 import { decode, encode, fingerprint, changedRange, applyChange, isMarkdown, formatQuote, formatComment, contextBlocks, attachmentLabel,
-  outlineOf, countWords, sourcePosition } from './text.js';
+  outlineOf, slugOf, countWords } from './text.js';
 import { DEBUG, debug, debugSink } from './debug.js';
 
 const VERSION = '0.7.0';
@@ -25,7 +25,7 @@ const ui = {
   composer: $('composer'), composerInput: $('composer-input'), cancel: $('composer-cancel'), submit: $('composer-submit'),
   restored: $('restored'), discardRestored: $('discard-restored'), saveRestored: $('save-restored'),
   empty: $('empty'), emptyText: $('empty-text'),
-  modes: $('modes'), modePreview: $('mode-preview'), modeEdit: $('mode-edit'), preview: $('preview'),
+  modes: $('modes'), modePreview: $('mode-preview'), modeEdit: $('mode-edit'),
   toolbar: $('toolbar'), format: $('format'), outline: $('outline'), outlineToggle: $('outline-toggle'),
   menu: $('view-menu'), viewToggle: $('view-toggle'), wrap: $('set-wrap'), numbers: $('set-numbers'), wide: $('set-wide'),
   size: $('size-reset'), sizeUp: $('size-up'), sizeDown: $('size-down'), copyAll: $('copy-all'), help: $('help'), shortcuts: $('shortcuts'), shortcutsList: $('shortcuts-list'), shortcutsClose: $('shortcuts-close'), cursor: $('cursor'), stats: $('stats'),
@@ -52,24 +52,23 @@ const state = {
 const settings = { wrap: true, numbers: true, wide: false, size: 0 };
 try { Object.assign(settings, JSON.parse(ui.root.dataset.settings || '{}')); } catch { /* the defaults */ }
 
-// The editor and the preview are set up the first time they are shown. (esbuild compiles require()
-// of a bundled module into a synchronous, run-once initializer.) A Markdown file that is only read
-// never pays for the editor.
-let editor = null, preview = null, find = null;
+// One editor serves both views: Edit shows the text as it is, and Preview draws it as the finished
+// page (live-preview.js). It is set up with the first file.
+let editor = null;
 function ensureEditor() {
   if (editor) return editor;
   const { create } = require('./editor-core.js');
   editor = create({
-    parent: ui.code, uri: state.file.name, text: state.text, markdown: state.markdown, wrap: settings.wrap,
+    parent: ui.code, uri: state.file.name, text: state.text, markdown: state.markdown, live: state.mode === 'preview', wrap: settings.wrap,
     onChange() {
       if (!state.loaded) return;
       state.revision++; state.restored = false;
       if (!state.conflict) { state.error = false; state.message = ''; }
       scheduleDraft(); scheduleSave(); requestRender(); scheduleStats();
-      renderPreview(); // A task ticked in the Preview.
     },
     onPosition() { if (dirty()) scheduleDraft(); },
-    onSelection() { if (state.mode === 'edit') selectionMoved(); },
+    onSelection() { selectionMoved(); },
+    onOpen: openLink, onCopy: copy,
     onSave() { save(); },
     onSearch(open) { ui.find.setAttribute('aria-pressed', String(open)); },
   });
@@ -77,14 +76,6 @@ function ensureEditor() {
   editor.setReadOnly(!editable());
   return editor;
 }
-function ensurePreview() {
-  return preview ??= require('./preview.js').createPreview(ui.preview, { onChange: () => find?.refresh() });
-}
-function ensureFind() {
-  return find ??= require('./preview-find.js').createPreviewFind({ container: ui.preview, mount: ui.toolbar,
-    onToggle(open) { ui.find.setAttribute('aria-pressed', String(open)); } });
-}
-
 const editable = () => state.settled && state.canWrite;
 const currentText = () => editor ? editor.text : state.text;
 // Documents are immutable and share structure, so this compares only what changed, once per edit.
@@ -113,7 +104,6 @@ function set(el, key, value) {
   values[key] = value;
   if (key.startsWith('data-') || key.startsWith('aria-')) el.setAttribute(key, value); else el[key] = value;
 }
-const previewKeys = [...ui.popup.querySelectorAll('[data-preview-key]')];
 
 let renderFrame = 0;
 function requestRender() { renderFrame ||= requestAnimationFrame(render); }
@@ -139,7 +129,7 @@ function render() {
   set(ui.toolbar, 'hidden', !state.loaded);
   set(ui.modes, 'hidden', !state.markdown || !state.loaded);
   set(ui.outlineToggle, 'hidden', !state.markdown);
-  set(ui.format, 'hidden', !state.markdown || inPreview || !editable());
+  set(ui.format, 'hidden', !state.markdown || !editable());
   set(ui.wide, 'hidden', !state.markdown);
   set(ui.modePreview, 'aria-pressed', String(inPreview));
   set(ui.modeEdit, 'aria-pressed', String(!inPreview));
@@ -151,7 +141,6 @@ function render() {
   set(ui.footer, 'data-error', String(!!state.notice?.error));
   set(ui.hint, 'textContent', state.notice?.text ?? '');
   set(ui.footer, 'hidden', !state.loaded);
-  for (const el of previewKeys) set(el, 'textContent', inPreview ? el.dataset.previewKey : keys(el.dataset.editKey));
 }
 
 function updateHistory() {
@@ -167,40 +156,27 @@ function notice(text, error = false) {
   render();
 }
 
-// Markdown files open in Preview, like Antigravity's own viewer; Edit shows the editor. Switching
-// keeps the place: both views start at the same line. target may name another one, as { line }, or
-// a position for the cursor, as { at, height }.
-let editorTop = 0;
-function setMode(mode, target = null) {
+// Markdown files open in Preview, like Antigravity's own viewer. Switching keeps the place.
+function setMode(mode) {
   if (mode === 'preview' && !state.markdown) mode = 'edit';
-  const switched = state.mode !== mode && state.loaded;
-  // Read the place before the view goes away.
-  const top = target?.line ?? (!switched ? 1 : mode === 'edit' ? preview?.topLine() ?? 1 : editorTop = editor?.topLine() ?? 1);
-  state.mode = mode; ticked = 0;
-  hideSelection(); closeComposer(false); closePopovers(); ui.shortcuts.close(); find?.hide();
-  if (mode === 'preview') renderPreview();
-  else if (state.loaded) ensureEditor();
+  const switched = state.mode !== mode;
+  state.mode = mode;
+  hideSelection(); closeComposer(false); closePopovers(); ui.shortcuts.close();
+  // In Edit the cursor comes along when the reader has moved on.
+  editor?.setLive(mode === 'preview', { bringCursor: mode === 'edit' });
+  if (state.loaded) ensureEditor();
   render(); updateCursor();
-  if (mode === 'edit' && state.loaded) {
-    if (target?.at !== undefined) editor.placeCursor(target.at, target.height);
-    // Bring the cursor along when the reader has moved on since the last edit.
-    else if (switched && top > 1 && Math.abs(top - editorTop) > 2) editor.placeCursor(editor.lineStart(Math.floor(top)), 4);
-    editor.focus();
-  } else if (switched && !target) preview.scrollToLine(top);
+  // A file that was just opened is for reading until it is clicked.
+  if (state.loaded && (mode === 'edit' || (switched && state.settled))) editor.focus();
 }
 
-function renderPreview() {
-  if (state.mode === 'preview') ensurePreview().update(currentText());
-}
-
-// Shows text in whichever views exist. Call after adopt(), so the base document matches.
+// Shows text in the editor. Call after adopt(), so the base document matches.
 function showDocument(text, position) {
   state.text = text;
   if (editor && editor.text !== text) editor.setDocument({ uri: state.file.name, text, selection: position,
     scrollAnchor: position?.scrollAnchor, scrollOffset: position?.scrollOffset });
   updateBaseDoc();
-  ticked = 0;
-  renderPreview(); scheduleStats();
+  scheduleStats();
 }
 function updateBaseDoc() {
   if (editor) state.baseDoc = editor.text === state.baseText ? editor.doc : require('./editor-core.js').textOfString(state.baseText);
@@ -284,7 +260,7 @@ async function load() {
     state.loaded = true; state.conflict = false;
     // Show the file right away; editing starts once the recovery check below is done.
     showDocument(text);
-    setMode(state.markdown ? 'preview' : 'edit', { line: 1 });
+    setMode(state.markdown ? 'preview' : 'edit');
     await restoreDraft(file);
     if (state.file !== file) return;
     state.settled = true;
@@ -426,132 +402,20 @@ async function clearAttachments() {
   state.attachments = [];
   try { await host.request('ui/update-model-context', { content: [] }); } catch { /* nothing attached */ }
   render();
-  if (state.mode === 'edit') editor?.focus();
-}
-
-// The current text's lines, split once per version of the text.
-let linesOf = null, lines = [];
-function sourceLines() {
-  const text = currentText();
-  if (text !== linesOf) { linesOf = text; lines = text.split('\n'); }
-  return lines;
-}
-// The nearest nonblank source line, for the context that frames a quote from the preview.
-function sourceLine(number, step) {
-  const lines = sourceLines();
-  for (let n = number + step; n >= 1 && n <= lines.length; n += step) if (lines[n - 1].trim()) return lines[n - 1];
-  return '';
-}
-
-// A selection in the Markdown preview, mapped to source lines through the blocks' data-line tags.
-function previewRange() {
-  const selection = document.getSelection();
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
-  let range = selection.getRangeAt(0);
-  if (!ui.preview.contains(range.commonAncestorContainer)) {
-    // Dragged past the edge of the Preview: keep the part inside it.
-    if (!range.intersectsNode(ui.preview)) return null;
-    range = range.cloneRange();
-    if (!ui.preview.contains(range.startContainer)) range.setStart(ui.preview, 0);
-    if (!ui.preview.contains(range.endContainer)) range.setEnd(ui.preview, ui.preview.childNodes.length);
-  }
-  return range.startContainer === range.endContainer && !range.toString().trim() ? null : range;
-}
-// The first or last visible character of a selection, as { node, at }. A selection often ends at the
-// very start of the next block (a triple click does), which holds none of its text.
-function edgeCharacter(range, atEnd) {
-  let node = atEnd ? range.endContainer : range.startContainer, offset = atEnd ? range.endOffset : range.startOffset;
-  const walker = document.createTreeWalker(ui.preview, NodeFilter.SHOW_TEXT), step = () => atEnd ? walker.previousNode() : walker.nextNode();
-  if (node.nodeType !== 3) {
-    // Between two elements: go on from the nearest text inside the selection.
-    const child = node.childNodes[offset];
-    if (child) { walker.currentNode = child; node = !atEnd && child.nodeType === 3 ? child : step(); }
-    else {
-      let last = node;
-      while (last.lastChild) last = last.lastChild;
-      walker.currentNode = last; node = atEnd && last.nodeType === 3 ? last : step();
-    }
-    offset = node && atEnd ? node.data.length : 0;
-  } else walker.currentNode = node;
-  for (; node; node = step(), offset = node && atEnd ? node.data.length : 0) {
-    let at = atEnd ? offset - 1 : offset;
-    while (at >= 0 && at < node.data.length && !node.data[at].trim()) at += atEnd ? -1 : 1;
-    if (at < 0 || at >= node.data.length) continue;
-    return { node, at };
-  }
-  return null;
-}
-// Where a selection starts or ends on screen. Only its two edge characters are measured: asking for
-// every rectangle of a long selection is slow.
-function edgeRect(range, atEnd) {
-  const found = edgeCharacter(range, atEnd);
-  if (!found) return null;
-  const edge = document.createRange();
-  edge.setStart(found.node, found.at); edge.setEnd(found.node, found.at + 1);
-  return edge.getBoundingClientRect();
-}
-const previewEnds = range => ({ backward: document.getSelection().direction === 'backward', start: edgeRect(range, false), end: edgeRect(range, true) });
-// The source lines of a character in the Preview: its own line in a code block or a paragraph, and
-// otherwise the lines of the smallest block around it.
-function characterLines({ node, at }) {
-  const el = node.parentElement.closest('[data-line]'), range = el && preview.linesAt(el);
-  if (!range) return null;
-  const code = node.parentElement.closest('pre code'), box = code ?? (el.matches('p') ? el : null);
-  if (!box) return range;
-  const before = document.createRange();
-  before.setStart(box, 0); before.setEnd(node, at);
-  const breaks = text => text.split('\n').length - 1;
-  const fenced = code && /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*(?:`{3,}|~{3,})/.test(sourceLines()[range.start - 1] ?? '');
-  // Line breaks in the source are kept in the text. If they do not add up, stay with the block.
-  if (!code && breaks(box.textContent.trimEnd()) !== range.end - range.start) return range;
-  const line = Math.min(range.end, range.start + (fenced ? 1 : 0) + breaks(before.toString()));
-  return { start: line, end: line };
-}
-function previewSelection() {
-  const range = previewRange(), from = range && edgeCharacter(range, false), to = range && edgeCharacter(range, true);
-  if (!from || !to) return null;
-  const selection = document.getSelection(), whole = selection.getRangeAt(0).compareBoundaryPoints(Range.START_TO_START, range) === 0 &&
-    selection.getRangeAt(0).compareBoundaryPoints(Range.END_TO_END, range) === 0;
-  const text = (whole ? selection.toString() : range.toString()).replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
-  if (!text) return null;
-  const first = characterLines(from), last = characterLines(to), total = sourceLines().length;
-  const startLine = Math.min(first?.start || 1, total);
-  let endLine = Math.min(Math.max(startLine, (last ?? first)?.end || startLine), total);
-  // A list item's lines include the blank ones after it.
-  while (endLine > startLine && !sourceLines()[endLine - 1].trim()) endLine--;
-  // The rest of the block on both sides tells repeated words apart.
-  const around = ({ node, at }, after) => {
-    const block = node.parentElement.closest('td, th, li, p, pre, h1, h2, h3, h4, h5, h6, [data-line]');
-    if (!block || !ui.preview.contains(block)) return '';
-    const rest = document.createRange();
-    rest.selectNodeContents(block);
-    if (after) rest.setStart(node, at + 1); else rest.setEnd(node, at);
-    return after ? rest.toString().trimEnd() : rest.toString().trimStart();
-  };
-  return { text, startLine, endLine, linePrefix: around(from, false), lineSuffix: around(to, true),
-    lineBefore: sourceLine(startLine, -1), lineAfter: sourceLine(endLine, 1) };
-}
-
-function currentSelection() {
-  return state.mode === 'preview' ? previewSelection() : editor?.selection();
+  editor?.focus();
 }
 
 async function quote() {
-  const sel = currentSelection();
+  const sel = editor?.selection();
   if (!sel || !state.canAttach) return;
   hideSelection();
   if (await attach('quote', sel, formatQuote({ name: state.file.name, sel, unsaved: dirty() })))
     notice('Quote attached to your next message.');
 }
 
-// The Preview's selection moves into the comment box with the focus, so the text a comment is about is
-// marked meanwhile, and selected again afterwards.
-let commented = null;
 function openComposer() {
-  const sel = currentSelection();
+  const sel = editor?.selection();
   if (!sel || !state.canAttach) return;
-  commented = state.mode === 'preview' ? previewRange().cloneRange() : null;
-  if (commented && window.Highlight) CSS.highlights.set('edits-comment', new Highlight(commented));
   const spot = selectionSpot();
   state.pendingComment = sel;
   hideSelection();
@@ -566,16 +430,7 @@ function openComposer() {
 function closeComposer(refocus = true) {
   if (ui.composer.hidden) return;
   ui.composer.hidden = true; state.pendingComment = null;
-  if (window.Highlight) CSS.highlights.delete('edits-comment');
-  if (refocus && state.mode === 'edit') editor?.focus();
-  else if (refocus) {
-    ui.preview.focus({ preventScroll: true });
-    if (commented?.startContainer.isConnected && commented.endContainer.isConnected) {
-      const selection = document.getSelection();
-      selection.removeAllRanges(); selection.addRange(commented);
-    }
-  }
-  commented = null;
+  if (refocus) editor?.focus();
 }
 
 async function submitComment() {
@@ -594,11 +449,9 @@ async function submitComment() {
 // The end of the selection the user is at: below the last line, or above the first one after
 // selecting upward. When that end is off screen, the other one, or else the bottom of the pane.
 function selectionSpot() {
-  let ends = null;
-  if (state.mode === 'preview') { const range = previewRange(); ends = range && previewEnds(range); }
-  else if (editor?.hasSelection) ends = editor.selectionEnds();
+  const ends = editor?.hasSelection ? editor.selectionEnds() : null;
   if (!ends) return null;
-  const pane = (state.mode === 'preview' ? ui.preview : ui.code).getBoundingClientRect();
+  const pane = ui.code.getBoundingClientRect();
   const shown = rect => rect && rect.bottom > pane.top && rect.top < pane.bottom;
   const order = ends.backward ? ['start', 'end'] : ['end', 'start'];
   for (const name of order) if (shown(ends[name])) return { left: ends[name].left, top: ends[name].top, bottom: ends[name].bottom, above: name === 'start' };
@@ -608,7 +461,7 @@ function selectionSpot() {
 
 // Puts a floating element next to a spot, on its other side when there is no room.
 function place(el, spot) {
-  const root = ui.root.getBoundingClientRect(), pane = (state.mode === 'preview' ? ui.preview : ui.code).getBoundingClientRect();
+  const root = ui.root.getBoundingClientRect(), pane = ui.code.getBoundingClientRect();
   const width = el.offsetWidth, height = el.offsetHeight, over = spot.top - height - 8, under = spot.bottom + 8;
   const above = spot.above ? over > pane.top : under + height > pane.bottom && over > pane.top;
   const top = Math.max(pane.top + 4, Math.min(above ? over : under, pane.bottom - height - 4)) - root.top;
@@ -626,7 +479,7 @@ function selectionMoved(delay = 120) {
 }
 function updateSelection() {
   updateCursor();
-  if (pointerDown || !state.loaded || !state.canAttach || !ui.composer.hidden || (state.mode === 'edit' && !editor?.hasFocus)) return hideSelection();
+  if (pointerDown || !state.loaded || !state.canAttach || !ui.composer.hidden || !editor?.hasFocus) return hideSelection();
   const spot = selectionSpot();
   if (!spot) return hideSelection();
   ui.popup.hidden = false;
@@ -637,15 +490,15 @@ function updateSelection() {
 
 const count = (number, word) => `${number.toLocaleString('en-US')} ${word}${number === 1 ? '' : 's'}`;
 function updateCursor() {
-  if (state.mode === 'preview' || !editor) return set(ui.cursor, 'textContent', '');
+  if (!editor) return;
   const { line, column, selected } = editor.cursor;
-  set(ui.cursor, 'textContent', selected ? `${selected.toLocaleString('en-US')} selected` : `Ln ${line}, Col ${column}`);
+  set(ui.cursor, 'textContent', selected ? `${selected.toLocaleString('en-US')} selected` : state.mode === 'preview' ? '' : `Ln ${line}, Col ${column}`);
 }
 let statsTimer = 0;
 function scheduleStats() { clearTimeout(statsTimer); statsTimer = setTimeout(updateStats, 400); }
 function updateStats() {
   const text = currentText();
-  if (!state.markdown || text.length > 2e6) return set(ui.stats, 'textContent', count(editor ? editor.doc.lines : sourceLines().length, 'line'));
+  if (!state.markdown || text.length > 2e6) return set(ui.stats, 'textContent', count(editor.doc.lines, 'line'));
   const words = countWords(text);
   set(ui.stats, 'textContent', words < 200 ? count(words, 'word') : `${count(words, 'word')} · ${Math.round(words / 230)} min read`);
 }
@@ -655,9 +508,7 @@ function updateStats() {
 // The shortcut sheet: [action, shortcuts, 'md' when it exists only for Markdown files]. A word such as
 // "to" between two shortcuts is shown as it is.
 const SHORTCUTS = [
-  ['View', [['Switch Preview and Edit', ['⇧⌘V'], 'md'], ['Outline', ['⇧⌘O'], 'md'], ['Wrap lines', ['⌥Z']], ['Keyboard shortcuts', ['⌥⌘/']]]],
-  ['In the Preview', [['Edit at a word', ['Double-click'], 'md'], ['Switch to Edit', ['E'], 'md'], ['Quote the selection', ['Q'], 'md'],
-    ['Comment on the selection', ['C'], 'md']]],
+  ['View', [['Switch Preview and Edit', ['⇧⌘V'], 'md'], ['Outline', ['⇧⌘O'], 'md'], ['Open a link in the Preview', ['⌘Click'], 'md'], ['Wrap lines', ['⌥Z']], ['Keyboard shortcuts', ['⌥⌘/']]]],
   ['File', [['Find', ['⌘F']], ['Find and replace', ['⌥⌘F']], ['Undo', ['⌘Z']], ['Redo', ['⇧⌘Z']], ['Save now', ['⌘S']]]],
   ['Selected text', [['Quote', ['⌥⌘L']], ['Comment', ['⌥⌘M']]]],
   ['Text style', [['Bold', ['⌘B'], 'md'], ['Italic', ['⌘I'], 'md'], ['Strikethrough', ['⇧⌘X'], 'md'], ['Code', ['⌘E'], 'md'], ['Link', ['⌘K'], 'md']]],
@@ -665,7 +516,7 @@ const SHORTCUTS = [
     ['Bulleted list', ['⇧⌘8'], 'md'], ['Task list', ['⇧⌘9'], 'md']]],
 ];
 // The keys of a shortcut, one by one: ⇧ ⌘ V, or Ctrl Shift V.
-const keyCaps = combo => /^[⌥⇧⌘]/.test(combo) ? (mac ? [...combo] : keys(combo).split('+')) : [combo];
+const keyCaps = combo => combo === '⌘Click' ? [mac ? '⌘' : 'Ctrl', 'Click'] : /^[⌥⇧⌘]/.test(combo) ? (mac ? [...combo] : keys(combo).split('+')) : [combo];
 function fillShortcuts() {
   const make = (tag, content, className = '') => {
     const el = Object.assign(document.createElement(tag), { className });
@@ -701,7 +552,7 @@ function togglePopover(el, button) {
 }
 function fillOutline() {
   const headings = outlineOf(currentText()), lowest = Math.min(...headings.map(heading => heading.level));
-  const top = (state.mode === 'preview' ? preview.topLine() : editor.topLine()) + .5;
+  const top = editor.topLine() + .5;
   const current = headings.findLast(heading => heading.line <= top) ?? headings[0];
   ui.outline.replaceChildren(...headings.map(heading => {
     const button = Object.assign(document.createElement('button'), { type: 'button', textContent: heading.text, title: heading.text });
@@ -710,13 +561,14 @@ function fillOutline() {
     if (heading === current) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => {
       closePopovers();
-      if (state.mode === 'preview') { preview.scrollToLine(heading.line); ui.preview.focus({ preventScroll: true }); }
-      else { editor.placeCursor(editor.lineStart(heading.line), 4); editor.focus(); }
+      goToLine(heading.line);
     });
     return button;
   }));
   if (!headings.length) ui.outline.append(Object.assign(document.createElement('p'), { textContent: 'No headings in this file.' }));
 }
+
+function goToLine(line) { editor.placeCursor(editor.lineEnd(line), 16); editor.focus(); }
 
 function applySettings() {
   for (const [key, el] of [['wrap', ui.wrap], ['numbers', ui.numbers], ['wide', ui.wide]]) {
@@ -734,45 +586,23 @@ function changeSetting(key, value) {
   tool('save_settings', { settings: { [key]: value } }).catch(() => { /* It still holds for this view. */ });
 }
 
-// ---- Working in the Preview --------------------------------------------------------------------
-
-// The text of an element, with a break between its blocks and cells so words do not run together,
-// and how far into it a place in one of its text nodes is.
-function textWithin(el, node, offset) {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let text = '', at = 0, block = null;
-  while (walker.nextNode()) {
-    const current = walker.currentNode, next = current.parentElement.closest('td, th, p, li, pre, blockquote, h1, h2, h3, h4, h5, h6');
-    if (next !== block) { text += '\n'; block = next; }
-    if (current === node) at = text.length + offset;
-    text += current.data;
+// Links open outside the view (http and https only), and #heading goes there. Everything else stays put.
+function openLink(href) {
+  if (href.startsWith('#')) {
+    let name = href.slice(1);
+    try { name = decodeURIComponent(name); } catch { /* as written */ }
+    const used = new Map();
+    for (const heading of outlineOf(currentText())) {
+      const slug = slugOf(heading.text), count = used.get(slug) ?? 0;
+      used.set(slug, count + 1);
+      if ((count ? `${slug}-${count}` : slug) === name) return goToLine(heading.line);
+    }
+    return;
   }
-  return { text, at };
-}
-// Double-click opens the editor with the cursor on the same word, at the same height.
-function editAt(event) {
-  if (event.target.closest('button, a, .edits-task')) return;
-  const place = document.caretPositionFromPoint?.(event.clientX, event.clientY), node = place?.offsetNode ?? event.target;
-  const el = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-line]'), range = el && preview.linesAt(el);
-  if (!range) return setMode('edit');
-  const { text, at } = textWithin(el, node, place?.offset ?? 0);
-  const before = sourceLines().slice(0, range.start - 1).reduce((sum, line) => sum + line.length + 1, 0);
-  setMode('edit', { at: before + sourcePosition(sourceLines().slice(range.start - 1, range.end).join('\n'), text, at),
-    height: event.clientY - ui.preview.getBoundingClientRect().top - 10 });
-}
-
-// Ticking a task edits its line in the source, through the editor, so it saves and undoes like typing.
-let ticked = 0;
-function toggleTask(box) {
-  const range = editable() && preview.linesAt(box);
-  if (!range) return;
-  const line = sourceLines()[range.start - 1], match = /^([\s>]*(?:(?:[-*+]|\d+[.)])\s+)+\[)([ xX])\]/.exec(line);
-  if (!match) return;
-  const boxes = () => [...ui.preview.querySelectorAll('.edits-task')], index = document.activeElement === box ? boxes().indexOf(box) : -1;
-  const at = ensureEditor().lineStart(range.start) + match[1].length;
-  ticked++;
-  editor.replace(at, at + 1, match[2] === ' ' ? 'x' : ' ');
-  if (index >= 0) boxes()[index]?.focus({ preventScroll: true });
+  let url;
+  try { url = new URL(href, 'https://invalid.example/'); } catch { return; }
+  if (['http:', 'https:'].includes(url.protocol) && url.hostname !== 'invalid.example')
+    host.request('ui/open-link', { url: url.href }).catch(() => notice('Antigravity could not open the link.', true));
 }
 
 async function copy(text, button) {
@@ -788,7 +618,7 @@ async function copy(text, button) {
   if (button.dataset.copied) return;
   const icon = button.innerHTML;
   button.dataset.copied = 'true';
-  button.innerHTML = require('./preview.js').COPIED_ICON;
+  button.innerHTML = require('./preview.js').CHECK_ICON;
   setTimeout(() => { button.innerHTML = icon; delete button.dataset.copied; }, 1000);
 }
 
@@ -802,17 +632,7 @@ for (const el of [ui.popup, ui.undo, ui.redo, ui.format, ui.help])
   for (const type of ['mousedown', 'pointerdown']) el.addEventListener(type, event => event.preventDefault(), { capture: true });
 ui.undo.addEventListener('click', () => editor?.undo());
 ui.redo.addEventListener('click', () => editor?.redo());
-ui.find.addEventListener('click', () => {
-  closePopovers();
-  if (state.mode === 'edit') return editor?.toggleSearch();
-  if (find?.shown) { find.hide(); ui.preview.focus(); } else openFind();
-});
-// Opens Find in the Preview, starting from a short selection.
-function openFind() {
-  const range = previewRange(), text = range?.startContainer === range?.endContainer ? range?.toString().trim() ?? '' : '';
-  hideSelection(); closePopovers();
-  ensureFind().open(text.length <= 200 ? text : '');
-}
+ui.find.addEventListener('click', () => { closePopovers(); editor?.toggleSearch(); });
 ui.format.addEventListener('click', event => { const button = event.target.closest('[data-format]'); if (button) editor?.format(button.dataset.format); });
 for (const [el, button] of popovers) {
   button.addEventListener('click', () => togglePopover(el, button));
@@ -837,65 +657,26 @@ ui.copyAll.addEventListener('click', () => { closePopovers(); copy(currentText()
 // Selecting with the pointer: wait for the release before showing the pill.
 window.addEventListener('pointerdown', event => {
   if (!event.target.closest?.('.edits-popover, #outline-toggle, #view-toggle')) closePopovers();
-  if (event.button === 0 && event.target.closest?.('.edits-preview, .edits-code')) { pointerDown = true; hideSelection(); }
+  if (event.button === 0 && event.target.closest?.('.cm-scroller')) { pointerDown = true; hideSelection(); }
 }, { capture: true });
 const released = () => { if (pointerDown) { pointerDown = false; selectionMoved(20); } };
 for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, released, { capture: true });
 // A release outside the frame can go unseen; the next move tells.
 window.addEventListener('pointermove', event => { if (pointerDown && !(event.buttons & 1)) released(); }, { capture: true, passive: true });
-ui.preview.addEventListener('dblclick', editAt);
-ui.preview.addEventListener('keydown', event => {
-  if (event.target.matches('.edits-task') && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); toggleTask(event.target); }
-});
 ui.modePreview.addEventListener('click', () => setMode('preview'));
 ui.modeEdit.addEventListener('click', () => setMode('edit'));
-// Links open outside the view (http and https only); everything else stays put.
-ui.preview.addEventListener('click', event => {
-  const box = event.target.closest('.edits-task');
-  if (box) return toggleTask(box);
-  const link = event.target.closest('a[href]');
-  if (!link) return;
-  event.preventDefault();
-  let url;
-  try { url = new URL(link.getAttribute('href'), 'https://invalid.example/'); } catch { return; }
-  if (link.getAttribute('href').startsWith('#')) {
-    let name = url.hash.slice(1);
-    try { name = decodeURIComponent(name); } catch { /* as written */ }
-    preview.slug(name)?.scrollIntoView();
-  } else if (['http:', 'https:'].includes(url.protocol) && url.hostname !== 'invalid.example') {
-    host.request('ui/open-link', { url: url.href }).catch(() => notice('Antigravity could not open the link.', true));
-  }
-});
 ui.useDisk.addEventListener('click', useDisk);
 ui.keepMine.addEventListener('click', keepMine);
 ui.quote.addEventListener('click', quote);
 ui.comment.addEventListener('click', openComposer);
-// Copy buttons on Preview code blocks and tables. A table is copied as its Markdown.
-ui.preview.addEventListener('click', event => {
-  const button = event.target.closest('.edits-copy, .edits-table-copy');
-  if (!button) return;
-  if (button.matches('.edits-copy')) return copy(button.closest('.edits-codeblock')?.querySelector('code')?.textContent ?? '', button);
-  const range = preview.linesAt(button);
-  if (range) copy(sourceLines().slice(range.start - 1, range.end).join('\n').trimEnd(), button);
-});
-// Preview has no text input, so single keys work like the native viewer: C comments, Q quotes, and
-// E edits. ⌘Z takes back tasks ticked in this Preview, but never anything older than that.
+// Before the Preview is clicked nothing has the focus, but these keys should still reach the page.
 window.addEventListener('keydown', event => {
-  if (state.mode !== 'preview' || !ui.composer.hidden || event.target.closest?.('input, textarea, .edits-popover')) return;
+  if (state.mode !== 'preview' || !state.loaded || editor.hasFocus || !ui.composer.hidden || event.target.closest?.('input, textarea, .edits-popover')) return;
   const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
-  // Always handled here: left alone, the browser would undo or redo typing in the hidden editor.
-  if (mod && !event.altKey && (key === 'z' || key === 'y')) {
-    event.preventDefault();
-    if (key === 'z' && !event.shiftKey && ticked) { ticked--; editor.undo(); }
-    return;
-  }
-  if (mod && !event.altKey && !event.shiftKey && key === 'a') { event.preventDefault(); document.getSelection().selectAllChildren(ui.preview); return; }
-  if (mod || event.altKey) return;
-  if (key === '?' && state.loaded) { event.preventDefault(); toggleShortcuts(); return; }
-  if (key === 'e' && state.loaded) { event.preventDefault(); setMode('edit'); return; }
-  if ((key !== 'c' && key !== 'q') || !previewRange()) return;
-  event.preventDefault();
-  if (key === 'c') openComposer(); else quote();
+  if (event.altKey) return;
+  if (mod && (key === 'z' || key === 'y')) { event.preventDefault(); if (key === 'y' || event.shiftKey) editor.redo(); else editor.undo(); }
+  else if (mod && !event.shiftKey && key === 'a') { event.preventDefault(); editor.selectAll(); }
+  else if (!mod && key === '?') { event.preventDefault(); toggleShortcuts(); }
 });
 // The comment box grows with its text, and Add Comment needs some.
 ui.composerInput.addEventListener('input', () => {
@@ -903,10 +684,6 @@ ui.composerInput.addEventListener('input', () => {
   ui.composerInput.style.height = 'auto';
   ui.composerInput.style.height = `${Math.min(300, ui.composerInput.scrollHeight)}px`;
 });
-// Preview selections: CodeMirror reports its own, the rendered Markdown needs the document's.
-document.addEventListener('selectionchange', () => { if (state.mode === 'preview') selectionMoved(); });
-// The pill steps aside while the page scrolls and comes back when it stops.
-ui.preview.addEventListener('scroll', () => { if (!document.getSelection().isCollapsed) selectionMoved(150); }, { passive: true });
 ui.clearAttached.addEventListener('click', clearAttachments);
 ui.cancel.addEventListener('click', () => closeComposer());
 // A plain button rather than a form: view frames may block form submission.
@@ -945,11 +722,9 @@ window.addEventListener('keydown', event => {
   const action = event.altKey ? ({ KeyM: 'comment', KeyL: 'quote', KeyF: 'replace', Slash: 'shortcuts' })[event.code] :
     ({ f: 'find', s: 'save', l: 'quote' })[event.key.toLowerCase()];
   if (!action) return;
-  if ((action === 'quote' || action === 'comment') && !(state.mode === 'preview' ? previewRange() : editor?.hasFocus && editor.hasSelection)) return;
+  if ((action === 'quote' || action === 'comment') && !(editor?.hasFocus && editor.hasSelection)) return;
   event.preventDefault(); event.stopImmediatePropagation();
   if (action === 'shortcuts') return toggleShortcuts();
-  if (action === 'find' && state.mode === 'preview') { if (state.loaded) openFind(); return; }
-  if (action === 'replace' && state.mode === 'preview') setMode('edit');
   if (action === 'find' || action === 'replace') editor?.openSearch({ replace: action === 'replace' });
   else if (action === 'save') save();
   else if (action === 'quote') quote();

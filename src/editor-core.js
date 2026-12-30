@@ -7,6 +7,7 @@ import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.j
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { languageForFile } from "./languages.js";
+import { livePreview } from "./live-preview.js";
 import { changedRange } from "./text.js";
 
 // Colors come from the host's MCP Apps style variables (see styles.css), with fallbacks.
@@ -140,12 +141,14 @@ const FORMATS = {
   }),
 };
 
-function create({ parent, markdown = false, wrap = true, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {} }) {
+function create({ parent, markdown = false, live = false, wrap = true, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {}, onOpen = () => {}, onCopy = () => {} }) {
   const documents = new Map();
   let textOf = null, textValue = "";
   const readOnly = new Compartment(), wrapping = new Compartment();
   let wrapped = wrap;
-  const wrapExtension = () => wrapped ? [EditorView.lineWrapping, hangingIndent(markdown)] : [];
+  // The Preview draws the page its own way and always wraps.
+  const drawPage = markdown ? livePreview({ onOpen, onCopy }) : [];
+  const wrapExtension = () => live ? drawPage : wrapped ? [EditorView.lineWrapping, hangingIndent(markdown)] : [];
   let currentUri = uri, locked = false, hostChange = false, frame = 0, destroyed = false, selectionFrame = 0;
   // Layout reads are not allowed inside update listeners, so selection consumers run next frame.
   const notifySelection = () => {
@@ -306,6 +309,18 @@ function create({ parent, markdown = false, wrap = true, uri = "", text = "", on
       return { line: line.number, column: main.head - line.from + 1, selected: main.to - main.from };
     },
     format(name) { FORMATS[name](view); view.focus(); },
+    // Preview (true) or Edit (false). The place on screen stays: the cursor's line when it is in
+    // view, and otherwise the line at the top.
+    setLive(value, { bringCursor = false } = {}) {
+      if (live === value) return;
+      const pane = view.scrollDOM.getBoundingClientRect(), { head } = view.state.selection.main;
+      const at = view.coordsAtPos(head), seen = at && at.top >= pane.top && at.bottom <= pane.bottom, top = this.topLine();
+      live = value;
+      const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(top)));
+      view.dispatch({ effects: [wrapping.reconfigure(wrapExtension()), EditorView.scrollIntoView(seen ? head : line.from, { y: "start", yMargin: seen ? at.top - pane.top : 4 })],
+        ...(bringCursor && !seen ? { selection: { anchor: line.from } } : {}) });
+    },
+    selectAll() { view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }); view.focus(); },
     setWrap(value) {
       if (wrapped === value) return;
       wrapped = value;
@@ -318,7 +333,8 @@ function create({ parent, markdown = false, wrap = true, uri = "", text = "", on
       const top = view.scrollDOM.scrollTop;
       if (top < 8) return 1;
       const block = view.lineBlockAtHeight(top - view.documentPadding.top + 4);
-      return view.state.doc.lineAt(block.from).number + Math.max(0, Math.min(.99, (top - view.documentPadding.top - block.top) / (block.height || 1)));
+      const first = view.state.doc.lineAt(block.from).number, lines = view.state.doc.lineAt(block.to).number - first + 1; // A table is one block.
+      return first + Math.max(0, Math.min(.99, (top - view.documentPadding.top - block.top) / (block.height || 1))) * lines;
     },
     scrollToLine(number) {
       const { doc } = view.state;
@@ -330,6 +346,7 @@ function create({ parent, markdown = false, wrap = true, uri = "", text = "", on
       view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, height === undefined ? { y: "center" } :
         { y: "start", yMargin: Math.max(4, height) }) });
     },
+    lineEnd(number) { const { doc } = view.state; return doc.line(Math.max(1, Math.min(doc.lines, number))).to; },
     lineStart(number) { const { doc } = view.state; return doc.line(Math.max(1, Math.min(doc.lines, number))).from; },
     // Always an undo step of its own.
     replace(from, to, insert) { view.dispatch({ changes: { from, to, insert }, userEvent: "input", annotations: isolateHistory.of("full") }); },

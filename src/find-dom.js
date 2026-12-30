@@ -1,5 +1,5 @@
-// The pieces both find bars are made of: the editor's (find-panel.js) and the Preview's
-// (preview-find.js). They mirror the layout and icons of Antigravity's own find bar.
+// The pieces the find bar (find-panel.js) is made of. They mirror the layout and icons of
+// Antigravity's own find bar.
 // Material Symbols paths (Apache License 2.0).
 const ICONS = {
   case: "M146.77-262.77L304.46-687.38h61.31L524.61-262.77H464.38L424.23-377.85H246.62L206.23-262.77H146.77ZM265-428H405.62l-69-195.46h-3.23L265-428ZM655.38-253.15q-48.69,0-77.73-26.54t-29.04-68.46q0-43.23 33.92-70.38t87.150-27.150q22.23,0 44.23,4.19t38.38,11.58v-17.77q0-34-20.12-53.15T676.15-520q-21.85,0-40.27,8.35t-34.35,24.81l-36.23-28.85q23.23-24.77 50.46-36.46t61-11.69q63.23,0 94.15,30.96T801.84-440v177.23H752.31v-38.92h-4q-14.77,24.15-38.58,36.35t-54.35,12.19Zm7.38-43.23q40.39,0 65.27-26.69t24.88-64.85q-14-8-34.46-12.5t-40.23-4.5q-35.85,0-56.54,15.15T601-348.15q0,22.31 17.35,37.04t44.42,14.73Z",

@@ -85,6 +85,19 @@ async function click(selector) {
   for (const type of ['mousePressed', 'mouseReleased'])
     await page.call('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
 }
+
+// What a reader sees: each line of the page as displayed, with hidden marks left out.
+const shown = () => page.eval(`[...${V}.querySelectorAll('.cm-content > *')].map(l => l.textContent.replace(/[\u200b\ufeff]/g, '')).join('|')`);
+// Selects a piece of the text by dragging over it.
+async function drag(word) {
+  const box = await page.eval(`(() => { const f = document.getElementById('view').getBoundingClientRect(), doc = ${V}, w = doc.createTreeWalker(doc.querySelector('.cm-content'), 4);
+    while (w.nextNode()) { const at = w.currentNode.data.indexOf(${JSON.stringify(word)}); if (at < 0) continue;
+      const r = doc.createRange(); r.setStart(w.currentNode, at); r.setEnd(w.currentNode, at + ${word.length}); const b = r.getBoundingClientRect();
+      return { left: f.left + b.left, right: f.left + b.right, y: f.top + b.top + b.height / 2 }; } })()`);
+  const mouse = (type, x, buttons) => page.call('Input.dispatchMouseEvent', { type, x, y: box.y, button: 'left', buttons, clickCount: 1 });
+  await mouse('mousePressed', box.left + 1, 1); await mouse('mouseMoved', (box.left + box.right) / 2, 1); await mouse('mouseMoved', box.right - 1, 1); await mouse('mouseReleased', box.right - 1, 0);
+  await delay(50);
+}
 const type = text => page.call('Input.insertText', { text });
 async function key(keyName, code, modifiers = 0, commands = []) {
   for (const t of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', { type: t, key: keyName, code, modifiers, ...(t === 'keyDown' ? { commands } : {}), windowsVirtualKeyCode: keyName.length === 1 ? keyName.toUpperCase().charCodeAt(0) : undefined });
@@ -260,26 +273,21 @@ e2e('Comment attaches the selection and the note', async () => {
 
 e2e('Quote and Comment work on a selection in the Markdown preview', async () => {
   await openFile('paper.md', '# Title\n\nFirst paragraph here.\n\nSecond paragraph.\n');
-  await page.eval(`(() => { const doc = ${V}; const p = doc.querySelectorAll('#preview p')[1];
-    const range = doc.createRange(); range.selectNodeContents(p);
-    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range); return true; })()`);
+  await drag('Second paragraph.');
   await waitFor(`!${V}.getElementById('selection').hidden`);
-  assert.equal(await page.eval(`${V}.querySelector('#quote .edits-key').textContent`), 'Q', 'Preview shows single-key shortcuts');
   await click('#quote');
   await waitFor('!!host.context');
   const text = await page.eval('host.context.content[0].text');
   assert.match(text, /<quote file="paper.md" lines="5">/);
   assert.match(text, /<selection>Second paragraph.<\/selection>/);
   assert.match(text, /<before>First paragraph here.<\/before>/);
-  await page.eval(`(() => { const doc = ${V}; const h = doc.querySelector('#preview h1');
-    const range = doc.createRange(); range.selectNodeContents(h);
-    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range); return true; })()`);
-  await key('c', 'KeyC');
+  await drag('Title');
+  await key('m', 'KeyM', MOD | 1);
   await waitFor(`!${V}.getElementById('composer').hidden`);
   await type('Shorter title');
   await click('#composer-submit');
   await waitFor('host.context.content[0].text.includes("<note>Shorter title</note>")');
-  assert.match(await page.eval('host.context.content[0].text'), /<comment file="paper.md" lines="1">/);
+  assert.match(await page.eval('host.context.content[0].text'), /<comment file="paper.md" lines="1">[^]*<selection>Title<\/selection>/);
 });
 
 e2e('attachments start over after the user leaves the pane', async () => {
@@ -301,71 +309,55 @@ e2e('attachments start over after the user leaves the pane', async () => {
   assert.doesNotMatch(await page.eval('host.context.content[0].text'), /<selection>one<\/selection>/);
 });
 
-e2e('Q quotes a Preview selection, and code blocks get a header with a copy button', async () => {
+e2e('code blocks in the Preview have colors, a language and a copy button', async () => {
   await openFile('code.md', '# Code\n\n```python\ndef f():\n    return 1\n```\n');
-  assert.equal(await page.eval(`${V}.querySelector('.edits-codeblock-header span').textContent`), 'python');
-  assert.ok(await page.eval(`${V}.querySelectorAll('.edits-codeblock .tok-keyword').length`) > 0, 'code is highlighted');
-  await page.eval(`(() => { const doc = ${V}; const h = doc.querySelector('#preview h1');
-    const range = doc.createRange(); range.selectNodeContents(h);
-    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range); return true; })()`);
-  await key('q', 'KeyQ');
-  await waitFor('!!host.context');
-  assert.match(await page.eval('host.context.content[0].text'), /<selection>Code<\/selection>/);
+  assert.equal(await page.eval(`${V}.querySelector('.edits-fence span').textContent`), 'python');
+  await waitFor(`${V}.querySelectorAll('.edits-pre .tok-keyword').length > 0`);
+  await page.eval(`(() => { const w = document.getElementById('view').contentWindow; w.navigator.clipboard.writeText = async text => { window.__copied = text; }; return true; })()`);
+  await click('.edits-copy');
+  await waitFor(`window.__copied === 'def f():\\n    return 1'`);
+  // The fences come back in place: the block keeps its height.
+  const height = `[...${V}.querySelectorAll('.edits-pre')].reduce((sum, l) => sum + l.getBoundingClientRect().height, 0)`, before = await page.eval(height);
+  await press('.edits-pre:nth-child(4)');
+  await waitFor(`${V}.querySelector('.edits-pre').textContent === '\`\`\`python'`);
+  assert.equal(await page.eval(height), before);
 });
 
 e2e('Markdown opens in Preview and switches to Edit', async () => {
-  await openFile('readme.md', '# Hello\n\n- [x] done\n- [ ] todo\n\n<script>parent.pwned = 1</script>\n\n[site](https://example.com)\n');
-  assert.equal(await page.eval(`${V}.getElementById('edits').dataset.mode`), 'preview');
-  assert.equal(await page.eval(`${V}.querySelector('#preview h1').textContent`), 'Hello');
-  // Visible, not just present: the preview fills the space and the editor is hidden.
-  assert.ok(await page.eval(`${V}.getElementById('preview').getBoundingClientRect().height`) > 300);
-  assert.ok(await page.eval(`${V}.querySelector('#preview h1').getBoundingClientRect().height`) > 0);
-  assert.equal(await page.eval(`${V}.getElementById('code').getBoundingClientRect().height`), 0);
-  assert.equal(await page.eval(`${V}.querySelectorAll('#preview .edits-task').length`), 2);
-  assert.equal(await page.eval(`${V}.querySelectorAll('#preview .task-checked-content').length`), 1);
-  assert.equal(await page.eval(`${V}.querySelector('#preview script')`), null, 'raw HTML is escaped');
+  const text = '# Hello\n\n- [x] done\n- [ ] todo\n\n<script>parent.pwned = 1</script>\n\n[site](https://example.com)\n';
+  await openFile('readme.md', text);
+  assert.equal(await mode(), 'preview');
+  assert.match(await shown(), /^Hello\|/, 'marks are hidden until the page is clicked');
+  assert.equal(await page.eval(`${V}.querySelectorAll('.edits-task').length`), 2);
+  assert.equal(await page.eval(`${V}.querySelectorAll('.edits-done').length`), 1);
+  assert.match(await shown(), /\|site\|/);
   await click('#mode-edit');
-  await waitFor(`${V}.getElementById('edits').dataset.mode === 'edit'`);
+  assert.equal(await editorText(), text, 'Edit shows the text as it is');
   await click('.cm-line');
   await key('End', 'End');
   await type(' world');
-  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64('# Hello world\n\n- [x] done\n- [ ] todo\n\n<script>parent.pwned = 1</script>\n\n[site](https://example.com)\n'))}`);
+  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text.replace('Hello', 'Hello world')))}`);
   await click('#mode-preview');
-  await waitFor(`${V}.querySelector('#preview h1')?.textContent === 'Hello world'`);
+  await waitFor(`${V}.querySelector('.edits-h1')?.textContent.endsWith('Hello world')`);
   assert.equal(await page.eval('window.pwned'), undefined);
 });
 
 e2e('Preview follows outside changes', async () => {
   await openFile('live.md', '# One\n');
   await page.eval(`host.disk.set(host.file.resourceUri, ${JSON.stringify(b64('# Two\n'))}); true`);
-  await waitFor(`${V}.querySelector('#preview h1')?.textContent === 'Two'`, 5000);
+  await waitFor(`${V}.querySelector('.edits-h1')?.textContent === 'Two'`, 5000);
 });
 
-e2e('a long Markdown file streams in completely and keeps unchanged blocks on outside edits', async () => {
-  const sections = Array.from({ length: 900 }, (_, i) => `## Part ${i}\n\nText ${i} with a [ref][r].\n\n\`\`\`js\nconst v${i} = ${i};\n\`\`\`\n\n`);
-  const text = sections.join('') + '[r]: https://example.com/late\n';
-  await openFile('long.md', text);
-  await waitFor(`${V}.querySelectorAll('#preview h2').length === 900`);
-  assert.equal(await page.eval(`[...${V}.querySelectorAll('#preview h2')].every((h, i) => h.textContent === 'Part ' + i)`), true, 'in order, none repeated');
-  // The definition sits at the end, far beyond the first screen that is parsed on its own.
-  await waitFor(`${V}.querySelector('#preview p a')?.getAttribute('href') === 'https://example.com/late'`);
-  await page.eval(`(() => { const p = ${V}.getElementById('preview'); p.scrollTop = 4000; p.querySelectorAll('h2')[800].__kept = true; p.querySelectorAll('h2')[2].__kept = true; return true; })()`);
-  const top = await page.eval(`${V}.getElementById('preview').scrollTop`);
-  // An agent inserts lines in the middle: blocks above and below keep their elements.
-  sections[400] = '## Part 400\n\nRewritten.\n\nExtra paragraph.\n\n';
-  await page.eval(`host.disk.set(host.file.resourceUri, ${JSON.stringify(b64(sections.join('') + '[r]: https://example.com/late\n'))}); true`);
-  await waitFor(`[...${V}.querySelectorAll('#preview p')].some(p => p.textContent === 'Extra paragraph.')`);
-  assert.equal(await page.eval(`(() => { const h = ${V}.querySelectorAll('#preview h2'); return h.length === 900 && h[2].__kept && h[800].__kept; })()`), true);
-  assert.equal(await page.eval(`${V}.getElementById('preview').scrollTop`), top);
-  // Line numbers below the edit still match the source.
-  await page.eval(`(() => { const doc = ${V}; const h = doc.querySelectorAll('#preview h2')[800]; h.scrollIntoView();
-    const range = doc.createRange(); range.selectNodeContents(h);
-    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range); return true; })()`);
-  await key('q', 'KeyQ');
-  await waitFor('!!host.context');
-  const line = sections.join('').split('\n').indexOf('## Part 800') + 1;
-  assert.match(await page.eval('host.context.content[0].text'), new RegExp(`lines="${line}">`));
-  await waitFor(`!!${V}.querySelectorAll('#preview .edits-codeblock')[799].querySelector('.tok-keyword')`);
+e2e('a long Markdown file is drawn wherever it is scrolled to', async () => {
+  const sections = Array.from({ length: 900 }, (_, i) => `## Part ${i}\n\nText ${i} with a [ref][r].\n\n| a | b |\n|---|---|\n| ${i} | x |\n\n\`\`\`js\nconst v${i} = ${i};\n\`\`\`\n\n`);
+  await openFile('long.md', sections.join('') + '[r]: https://example.com/late\n');
+  // The definition sits at the end, far beyond what is on screen.
+  await waitFor(`${V}.querySelector('.edits-a')?.dataset.href === 'https://example.com/late'`);
+  await click('#outline-toggle'); await page.eval(`${V}.querySelectorAll('#outline button')[800].click(); true`);
+  await waitFor(`[...${V}.querySelectorAll('.edits-h2')].some(h => h.textContent.endsWith('Part 800'))`);
+  await waitFor(`[...${V}.querySelectorAll('.edits-block-table td')].some(c => c.textContent === '800')`);
+  await waitFor(`!!${V}.querySelector('.edits-pre .tok-keyword')`);
+  assert.equal(await page.eval(`[...${V}.querySelectorAll('.cm-line')].some(l => l.textContent.startsWith('|'))`), false);
 });
 
 e2e('recovery drafts carry only the changed text', async () => {
@@ -410,31 +402,71 @@ async function press(selector, { count = 1, word } = {}) {
 const mode = () => page.eval(`${V}.getElementById('edits').dataset.mode`);
 const filler = n => Array.from({ length: n }, (_, i) => `Paragraph number ${i} of the text.\n\n`).join('');
 
-e2e('double-clicking a word in the Preview edits at that word', async () => {
-  const text = `# Title\n\n${filler(80)}A [link](https://example.com/target) and **the target word** here.\n\n${filler(80)}`;
-  await openFile('jump.md', text);
-  await waitFor(`${V}.querySelectorAll('#preview p').length === 161`);
-  await page.eval(`(() => { const p = ${V}.querySelector('#preview strong'); p.parentElement.id = 'goal'; p.scrollIntoView({ block: 'center' }); return true; })()`);
-  await delay(100);
-  const { y } = await press('#goal', { count: 2, word: 'target' });
-  await waitFor(`${V}.getElementById('edits').dataset.mode === 'edit'`);
-  await waitFor(`${V}.activeElement?.classList.contains('cm-content')`);
-  await delay(200);
-  const line = text.split('\n').findIndex(l => l.includes('**the target word**')) + 1;
-  await waitFor(`${V}.getElementById('cursor').textContent.startsWith('Ln ${line}, ')`);
-  const top = await page.eval(`${V}.querySelector('.cm-activeLine').getBoundingClientRect().top`);
-  assert.ok(Math.abs(top - y) < 40, `the line stays where it was clicked (${top} for ${y})`);
+e2e('typing in the Preview formats the text as it is written', async () => {
+  await openFile('write.md', '\n');
+  await click('.cm-line'); await waitFor(`${V}.activeElement?.classList.contains('cm-content')`);
+  for (const char of '# HEADER') await type(char);
+  assert.equal(await shown(), '# HEADER|', 'the mark shows while the cursor is on the line');
+  assert.ok(await page.eval(`!!${V}.querySelector('.edits-h1')`));
+  await key('Enter', 'Enter', 0, ['insertNewline']); await type('A **bold** word');
+  assert.equal(await shown(), 'HEADER|A bold word|');
+  await key('Enter', 'Enter'); await key('Enter', 'Enter'); await type('- one'); await key('Enter', 'Enter'); await type('two');
+  assert.match(await shown(), /•one\|•two/);
+  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64('# HEADER\nA **bold** word\n\n- one\n- two\n'))}`);
+  assert.equal(await mode(), 'preview');
+  // Clicking into bold text brings its marks back; leaving hides them again.
+  await press('.edits-strong');
+  await waitFor(`${V}.querySelector('.edits-strong').textContent === '**bold**'`);
+  await press('.edits-h1');
+  await waitFor(`${V}.querySelector('.edits-strong').textContent === 'bold'`);
+  // Undo and redo work here as in Edit, and formatting shortcuts too.
+  await drag('word'); await key('b', 'KeyB', MOD);
+  await waitFor(`${V}.querySelectorAll('.edits-strong').length === 2`);
+  await key('z', 'KeyZ', MOD);
+  await waitFor(`${V}.querySelectorAll('.edits-strong').length === 1`);
+});
+
+e2e('a word typed with a dash under it is not a heading, and # needs its space', async () => {
+  await openFile('dash.md', '\n');
+  await click('.cm-line'); await type('text'); await key('Enter', 'Enter'); await type('-');
+  assert.equal(await page.eval(`!!${V}.querySelector('.edits-h')`), false);
+  await type(' item'); assert.match(await shown(), /^text\|•item/);
+  await openFile('tag.md', '#tag\n');
+  assert.equal(await page.eval(`!!${V}.querySelector('.edits-h')`), false);
+});
+
+e2e('clicking a table cell edits its source at that word', async () => {
+  const text = '| Name | Note |\n|---|---|\n| a \\\\| b | the **target** word |\n\nafter\n'.replace('\\\\', '\\');
+  await openFile('table.md', text);
+  assert.equal(await page.eval(`${V}.querySelectorAll('.edits-block-table td').length`), 2);
+  await press('.edits-block-table td:nth-child(2)', { word: 'target' });
+  await waitFor(`!${V}.querySelector('.edits-block-table')`);
   await type('X');
   await waitFor(`host.disk.get(host.file.resourceUri) !== ${JSON.stringify(b64(text))}`);
-  assert.match(await disk(), /\(https:\/\/example\.com\/target\) and \*\*the [target]*X[target]* word\*\*/);
+  assert.match(await disk(), /the \*\*[target]*X[target]*\*\* word/);
+  await press('.cm-line:last-child'); await key('ArrowUp', 'ArrowUp');
+  await waitFor(`!!${V}.querySelector('.edits-block-table')`);
+});
+
+e2e('links open with the modifier key and #links jump to their heading', async () => {
+  await openFile('links.md', `[go](#far-away) and [site](https://example.com/x)\n\n${filler(60)}## Far away\n`);
+  await press('.edits-a[data-href^=https]'); await delay(100);
+  assert.equal(await page.eval(`host.log.some(m => m.method === 'ui/open-link')`), false, 'a plain click edits');
+  await press('.cm-line:nth-child(3)');
+  const modClick = async selector => { const box = await page.eval(`(() => { const r = ${V}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await page.call('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1, modifiers: MOD }); };
+  await modClick('.edits-a[data-href^=https]');
+  await waitFor(`host.log.some(m => m.method === 'ui/open-link' && m.params.url === 'https://example.com/x')`);
+  await modClick('.edits-a[data-href^="#"]');
+  await waitFor(`[...${V}.querySelectorAll('.edits-h2')].some(h => h.textContent.endsWith('Far away'))`);
 });
 
 e2e('switching between Preview and Edit keeps the place', async () => {
   await openFile('place.md', filler(300));
-  await page.eval(`${V}.getElementById('preview').scrollTop = 4000; true`);
+  await page.eval(`${V}.querySelector('.cm-scroller').scrollTop = 4000; true`);
   await delay(200);
-  const first = () => page.eval(`(() => { const top = ${V}.getElementById('preview').getBoundingClientRect().top + 12;
-    return Number([...${V}.querySelectorAll('#preview p')].find(p => p.getBoundingClientRect().bottom > top).textContent.match(/\\d+/)[0]); })()`);
+  const first = () => page.eval(`(() => { const top = ${V}.querySelector('.cm-scroller').getBoundingClientRect().top + 12;
+    return Number([...${V}.querySelectorAll('.cm-line')].find(p => p.textContent && p.getBoundingClientRect().bottom > top).textContent.match(/\\d+/)[0]); })()`);
   const before = await first();
   assert.ok(before > 20);
   await click('#mode-edit'); await delay(300);
@@ -448,39 +480,33 @@ e2e('ticking a task in the Preview saves it, and undo takes it back', async () =
   const text = '# List\n\n- [ ] one\n- [x] two\n  - [ ] nested\n';
   await openFile('tasks.md', text);
   await waitFor(`${V}.getElementById('edits').dataset.writable === 'true'`);
-  await press('#preview li li .edits-task');
-  await waitFor(`${V}.querySelectorAll('#preview [aria-checked=true]').length === 2`);
+  await press('.cm-line:nth-child(5) .edits-task');
+  await waitFor(`${V}.querySelectorAll('[role=checkbox][aria-checked=true]').length === 2`);
   await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text.replace('[ ] nested', '[x] nested')))}`);
   assert.equal(await mode(), 'preview');
-  await key('z', 'KeyZ', MOD);
-  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text))}`);
-  // Quick ticks are steps of their own, and undo here never reaches an edit made before them.
-  await click('#mode-edit'); await click('.cm-line'); await key('End', 'End'); await type(' typed'); await click('#mode-preview');
-  await waitFor(`${V}.querySelector('#preview h1')?.textContent === 'List typed'`);
-  for (let i = 0; i < 2; i++) await press('#preview .edits-task');
   // With the browser's own undo behind the key, as in a real window.
-  for (let i = 0; i < 4; i++) await key('z', 'KeyZ', MOD, ['undo']);
-  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text.replace('List', 'List typed')))}`);
+  await key('z', 'KeyZ', MOD, ['undo']);
+  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text))}`);
+  // Quick ticks are undo steps of their own.
+  for (let i = 0; i < 2; i++) await press('.edits-task');
+  await key('z', 'KeyZ', MOD, ['undo']);
+  await waitFor(`${V}.querySelector('.edits-task').getAttribute('aria-checked') === 'true'`);
   await openFile('locked.md', text, { canWrite: false });
-  await press('#preview .edits-task'); await delay(300);
-  assert.equal(await page.eval(`${V}.querySelectorAll('#preview [aria-checked=true]').length`), 1);
+  await press('.edits-task'); await delay(300);
+  assert.equal(await page.eval(`${V}.querySelectorAll('[role=checkbox][aria-checked=true]').length`), 1);
 });
 
-e2e('Find works in the Preview without leaving it', async () => {
-  await openFile('find.md', '# Needle\n\nA nee**dle** here.\n\nneedles\n\n```js\nneedle\n```\n');
+e2e('Find and Replace work in the Preview without leaving it', async () => {
+  await openFile('find.md', '# Needle\n\nA needle here.\n\nneedles\n');
   await key('f', 'KeyF', MOD);
-  await waitFor(`!${V}.querySelector('.edits-preview-find').hidden`);
+  await waitFor(`!!${V}.querySelector('.edits-find input[aria-label=Find]')`);
   await type('needle');
-  const total = `${V}.querySelector('.edits-preview-find .edits-find-count').textContent`;
-  await waitFor(`${total} === '1 of 4'`);
-  await key('Enter', 'Enter');
-  await waitFor(`${total} === '2 of 4'`);
-  assert.equal(await page.eval(`[...document.getElementById('view').contentWindow.CSS.highlights.get('edits-match-current')][0].toString()`), 'needle', 'a match can span bold text');
-  await click('.edits-preview-find [aria-label^="Match Whole"]');
-  await waitFor(`${total}.endsWith('of 3')`);
+  await waitFor(`${V}.querySelector('.edits-find-count').textContent.endsWith('of 3')`);
+  await click('.edits-find [aria-label^="Match Whole"]');
+  await waitFor(`${V}.querySelector('.edits-find-count').textContent.endsWith('of 2')`);
   assert.equal(await mode(), 'preview');
   await key('Escape', 'Escape');
-  await waitFor(`${V}.querySelector('.edits-preview-find').hidden`);
+  await waitFor(`!${V}.querySelector('.edits-find')`);
 });
 
 e2e('the outline lists headings and jumps to them in both modes', async () => {
@@ -489,11 +515,11 @@ e2e('the outline lists headings and jumps to them in both modes', async () => {
   assert.deepEqual(await page.eval(`[...${V}.querySelectorAll('#outline button')].map(b => b.textContent)`), ['One', 'Two deep']);
   await click('#outline button:nth-child(2)');
   await delay(200);
-  const offset = await page.eval(`${V}.querySelector('#preview h2').getBoundingClientRect().top - ${V}.getElementById('preview').getBoundingClientRect().top`);
+  const offset = await page.eval(`[...${V}.querySelectorAll('.edits-h2')].at(-1).getBoundingClientRect().top - ${V}.querySelector('.cm-scroller').getBoundingClientRect().top`);
   assert.ok(offset >= 0 && offset < 60, `heading at ${offset}`);
   await click('#mode-edit');
   await click('#outline-toggle'); await click('#outline button:nth-child(2)');
-  await waitFor(`${V}.getElementById('cursor').textContent === 'Ln 123, Col 1'`);
+  await waitFor(`${V}.getElementById('cursor').textContent.startsWith('Ln 123,')`);
 });
 
 e2e('formatting buttons and shortcuts edit the Markdown', async () => {
@@ -531,7 +557,7 @@ e2e('wrapping can be turned off, and settings hold for the next file', async () 
 
 e2e('the selection pill waits until the pointer is released', async () => {
   await openFile('drag.md', filler(20));
-  const box = await page.eval(`(() => { const r = ${V}.querySelector('#preview p').getBoundingClientRect(); return { x: r.left + 5, y: r.top + 10 }; })()`);
+  const box = await page.eval(`(() => { const r = ${V}.querySelector('.cm-line').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 10 }; })()`);
   const mouse = (type, x, y, buttons = 1) => page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
   await mouse('mousePressed', box.x, box.y);
   for (let i = 1; i < 6; i++) await mouse('mouseMoved', box.x + 20 * i, box.y + 20 * i);
@@ -539,19 +565,23 @@ e2e('the selection pill waits until the pointer is released', async () => {
   assert.equal(await page.eval(`${V}.getElementById('selection').hidden`), true, 'nothing appears while selecting');
   await mouse('mouseReleased', box.x + 100, box.y + 100, 0);
   await waitFor(`!${V}.getElementById('selection').hidden`);
-  await page.eval(`${V}.getElementById('preview').scrollTop = 40; true`);
+  await page.eval(`${V}.querySelector('.cm-scroller').scrollTop = 40; true`);
   await waitFor(`${V}.getElementById('selection').hidden`);
   await waitFor(`!${V}.getElementById('selection').hidden`);
 });
 
 e2e('tables keep words whole, and alerts, images and front matter are shown', async () => {
-  await openFile('rich.md', '---\ntitle: Notes\n---\n\n> [!WARNING]\n> Careful.\n\n| Section | v01 |\n|---|---|\n| Takeaways | ' + 'plain words '.repeat(40) + ' |\n\n![Chart](a.png)\n\n[go](#rich-title)\n\n## Rich title\n');
+  await openFile('rich.md', '---\ntitle: Notes\n---\n\n> [!WARNING]\n> Careful.\n\n| Section | v01 |\n|---|---|\n| Takeaways | ' + 'plain words '.repeat(40) + ' |\n\n![Chart](a.png)\n\n***\n');
   assert.equal(await page.eval(`${V}.querySelector('dl.edits-front-matter dd').textContent`), 'Notes');
   assert.equal(await page.eval(`${V}.querySelector('.edits-alert-warning .edits-alert-title').textContent`), 'Warning');
-  assert.equal(await page.eval(`${V}.querySelector('.edits-alert-warning p:last-child').textContent`), 'Careful.');
+  assert.match(await shown(), /\|Careful\.\|/);
   assert.equal(await page.eval(`${V}.querySelector('.edits-image').textContent`), 'Chart');
-  assert.equal(await page.eval(`(() => { const r = ${V}.createRange(); r.selectNodeContents(${V}.querySelector('#preview td')); return r.getClientRects().length; })()`), 1, 'the word is on one line');
-  assert.equal(await page.eval(`${V}.querySelector('#preview h2').dataset.slug`), 'rich-title');
+  assert.ok(await page.eval(`!!${V}.querySelector('.edits-rule')`));
+  assert.equal(await page.eval(`(() => { const r = ${V}.createRange(); r.selectNodeContents(${V}.querySelector('.edits-block td')); return r.getClientRects().length; })()`), 1, 'the word is on one line');
+  await press('dl.edits-front-matter dd', { word: 'Notes' });
+  await waitFor(`${V}.querySelector('.cm-line').textContent === '---'`);
+  await type('X');
+  await waitFor(`/title: [Notes]*X[Notes]*$/.test(${V}.querySelectorAll('.cm-line')[1].textContent)`);
 });
 
 // Presses at one place `count` times, as a double or triple click does.
@@ -562,41 +592,43 @@ async function clicks(expression, count, dx = 5) {
 }
 // Selects from one text to another in the Preview, by their first occurrence.
 // The frame gets the keyboard focus too, as from a real selection.
-const selectText = (from, to = from) => page.eval(`(() => { document.getElementById('view').contentWindow.focus(); const doc = ${V}, root = doc.getElementById('preview'), range = doc.createRange();
-  const find = text => { const w = doc.createTreeWalker(root, 4); while (w.nextNode()) { const at = w.currentNode.data.indexOf(text); if (at >= 0) return [w.currentNode, at]; } };
-  const a = find(${JSON.stringify(from)}), b = find(${JSON.stringify(to)}); range.setStart(...a); range.setEnd(b[0], b[1] + ${to.length});
-  doc.getSelection().removeAllRanges(); doc.getSelection().addRange(range); return true; })()`);
+const quoteKey = () => key('¬', 'KeyL', MOD | 1);
 const clearContext = () => page.eval('host.context = null; true');
 const quoted = async () => { await waitFor('!!host.context'); const text = await page.eval('host.context.content[0].text'); await clearContext(); return text.slice(text.lastIndexOf('<quote')); };
 
 e2e('selecting in the Preview quotes the right lines and the text around it', async () => {
-  await openFile('lines.md', '# Top\n\nfirst word and\nsecond word here\nthird word\n\nNext one.\n\n```js\nlet a;\nlet bravo;\nlet c;\n```\n\n- item one\n- item two\n\n| A | B |\n|---|---|\n| x1 | y1 |\n| x2 | y2 |\n');
-  // Inside one line of a paragraph, with what surrounds it.
-  await selectText('second'); await key('q', 'KeyQ');
+  await openFile('lines.md', '# Top\n\nfirst word and\nsecond word here\nthird word\n\n```js\nlet a;\nlet bravo;\n```\n\n- item one\n- item two\n\n| A | B |\n|---|---|\n| x1 | y11 |\n| x2 | y22 |\n');
+  await drag('second'); await quoteKey();
   let text = await quoted();
   assert.match(text, /lines="4"/); assert.match(text, /<selection>second<\/selection>/);
   assert.match(text, /<before>[^<]*first word and\s*<\/before>/); assert.match(text, /<after> word here/);
-  await selectText('bravo'); await key('q', 'KeyQ');
-  assert.match(await quoted(), /lines="11"/, 'a line in a code block');
-  await selectText('item one', 'item two'); await key('q', 'KeyQ');
-  assert.match(await quoted(), /lines="15-16"/);
-  await selectText('y1', 'x2'); await key('q', 'KeyQ');
-  assert.match(await quoted(), /lines="20-21"/);
-  // A selection that runs to the start of the next block does not include that block.
-  await page.eval(`(() => { const doc = ${V}, p = doc.querySelectorAll('#preview p'), r = doc.createRange(); r.setStart(p[0].firstChild, 0); r.setEnd(p[1], 0);
-    doc.getSelection().removeAllRanges(); doc.getSelection().addRange(r); return true; })()`);
-  await key('q', 'KeyQ');
-  text = await quoted();
-  assert.match(text, /lines="3-5"/); assert.match(text, /third word<\/selection>/);
-  // Everything, with ⌘A.
-  await key('a', 'KeyA', MOD); await key('q', 'KeyQ');
-  text = await quoted();
-  assert.match(text, /lines="1-21"/); assert.doesNotMatch(text, /Preview|Saved/);
+  await drag('bravo'); await quoteKey();
+  assert.match(await quoted(), /lines="9"/, 'a line in a code block');
+  // From the start of one item to the end of the next, by keyboard.
+  await press('.cm-line:nth-child(12)', { word: 'item one' });
+  await key('End', 'End'); await key('ArrowDown', 'ArrowDown', 8); await quoteKey();
+  assert.match(await quoted(), /lines="1[23]/);
+  // A selection made inside a table is the same one in its source.
+  await drag('y22'); await waitFor(`!${V}.querySelector('.edits-block-table')`); await quoteKey();
+  assert.match(await quoted(), /lines="18">[^]*<selection>y22<\/selection>/);
+  // Everything, with ⌘A, also before the page was clicked.
+  await openFile('all.md', '# Top\n\nend\n');
+  await key('a', 'KeyA', MOD); await quoteKey();
+  assert.match(await quoted(), /lines="1-3">\n<selection># Top\n\nend/);
+});
+
+e2e('a selection dragged over formatted text shows no marks and moves nothing', async () => {
+  await openFile('still.md', 'Some **bold words** and a [link](https://example.com) here.\n');
+  const before = await shown();
+  await drag('bold words');
+  await waitFor(`!${V}.getElementById('selection').hidden`);
+  assert.equal(await shown(), before);
+  await quoteKey(); assert.match(await quoted(), /<selection>bold words<\/selection>/);
 });
 
 e2e('the same shortcuts quote and comment in both modes', async () => {
   await openFile('keys.md', '# Title\n\nSome text.\n');
-  await selectText('Some');
+  await drag('Some');
   await key('¬', 'KeyL', MOD | 1);
   assert.match(await quoted(), /lines="3"[\s\S]*<selection>Some<\/selection>/);
   await click('#mode-edit'); await click('.cm-line'); await key('Home', 'Home'); await key('End', 'End', 8);
@@ -610,12 +642,12 @@ e2e('the same shortcuts quote and comment in both modes', async () => {
 
 e2e('a comment keeps its selection when cancelled and its note when it fails', async () => {
   await openFile('note.md', '# Title\n\nSome text.\n');
-  await selectText('Some text'); await key('c', 'KeyC');
+  await drag('Some text'); await key('µ', 'KeyM', MOD | 1);
   await waitFor(`!${V}.getElementById('composer').hidden`);
-  assert.equal(await page.eval(`document.getElementById('view').contentWindow.CSS.highlights.has('edits-comment')`), true);
+  assert.ok(await page.eval(`${V}.querySelectorAll('.cm-selectionBackground').length`) > 0, 'the text it is about stays marked');
   await key('Escape', 'Escape');
   assert.equal(await page.eval(`${V}.getSelection().toString()`), 'Some text');
-  await key('c', 'KeyC');
+  await key('µ', 'KeyM', MOD | 1);
   await waitFor(`!${V}.getElementById('composer').hidden`);
   await type('Keep me');
   await page.eval('host.failContext = true');
@@ -670,10 +702,10 @@ e2e('the ? button shows the shortcuts and leaves the page as it was', async () =
   const rows = await page.eval(`[...${V}.querySelectorAll('#shortcuts dl > div')].map(r => [r.firstChild.textContent, [...r.querySelectorAll('kbd')].map(k => k.textContent).join(' ')])`);
   const caps = Object.fromEntries(rows);
   assert.equal(caps['Strikethrough'], process.platform === 'darwin' ? '⇧ ⌘ X' : 'Ctrl Shift X');
-  assert.equal(caps['Switch to Edit'], 'E');
+  assert.equal(caps['Open a link in the Preview'], process.platform === 'darwin' ? '⌘ Click' : 'Ctrl Click');
   // Keys do not reach the page behind it.
   await key('e', 'KeyE');
-  assert.equal(await mode(), 'preview'); assert.equal(await open(), true);
+  assert.equal(await shown(), 'one two||three|'); assert.equal(await open(), true);
   await key('?', 'Slash', 8); assert.equal(await open(), false, '? closes it again');
   await key('/', 'Slash', MOD | 1); assert.equal(await open(), true);
   // A click beside the sheet closes it; one inside does not.
@@ -690,4 +722,23 @@ e2e('the ? button shows the shortcuts and leaves the page as it was', async () =
   await click('#help');
   const plain = await page.eval(`${V}.getElementById('shortcuts-list').textContent`);
   assert.match(plain, /Save now/); assert.doesNotMatch(plain, /Bold|Preview|Outline/);
+});
+
+e2e('writing, clicking and switching views lose nothing, and undo leads back to the original', async () => {
+  const text = '# Top\n\n- one\n  - two **bold**\n\n> quote\n> ```\n> let a;\n> ```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nend &amp; done\n';
+  await openFile('odd.md', text);
+  await page.eval(`(() => { const w = document.getElementById('view').contentWindow; window.__errors = []; w.addEventListener('error', e => window.__errors.push(e.message)); w.console.error = (...a) => window.__errors.push(a.join(' ')); return true; })()`);
+  assert.match(await shown(), /\|let a;\|/, 'code in a quote shows no quote marks');
+  assert.match(await shown(), /\|end & done\|/);
+  const lines = ['.cm-line', '.edits-list', '.edits-strong', '.edits-quote', '.edits-pre', '.cm-line:last-child'];
+  for (const [i, piece] of ['x', '# ', '**', '> ', '`', '- ', '|', '[a](b)', '```'].entries()) {
+    await press(lines[i % lines.length]);
+    await type(piece); await key('Enter', 'Enter'); await key('Tab', 'Tab'); await type('y'); await key('Backspace', 'Backspace');
+    if (i % 3 === 0) { await click('#mode-edit'); await type('z'); await click('#mode-preview'); }
+  }
+  await waitFor(`host.disk.get(host.file.resourceUri) !== ${JSON.stringify(b64(text))}`);
+  for (let i = 0; i < 90; i++) await key('z', 'KeyZ', MOD);
+  await waitFor(`${V}.getElementById('undo').disabled`);
+  await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text))}`);
+  assert.deepEqual(await page.eval('window.__errors'), []);
 });
