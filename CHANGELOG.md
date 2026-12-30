@@ -23,6 +23,9 @@ Quotes and comments:
 - **See, change and remove each one.** The footer shows what is attached, such as "2 Comments". Click it for a list with each item's lines and note. From there you can edit a note, add a note to a quote, remove one item, or click its line number to go back to the text.
 - Attached text is tinted in the file. Click the tint to open its item in the list.
 
+Files on another computer:
+- The read-only notice is now one small line. Antigravity still lets plugins save only files on this computer, so a remote file is changed by sending the agent a comment.
+
 Reading in the Preview:
 - **Outline** of the headings, in both modes.
 - **Tasks you can tick.** The change is saved to the file, and ⌘Z takes it back.
