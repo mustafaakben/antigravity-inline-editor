@@ -1,7 +1,7 @@
 // The view's pure text helpers, tested without a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint, changedRange, applyChange } from '../../src/text.js';
+import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint, changedRange, applyChange, outlineOf, countWords, sourcePosition } from '../../src/text.js';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 
 test('decode normalizes CRLF and remembers the format', () => {
@@ -98,4 +98,26 @@ test('changedRange finds the one edited region and applyChange replays it', () =
 test('decode refuses every kind of mixed line ending', () => {
   for (const text of ['a\nb\r\n', '\na\r\n', 'a\r\n\n', 'a\rb', 'a\r\r\nb']) assert.throws(() => decode(b64(text)), /mixed line endings/, JSON.stringify(text));
   assert.equal(decode(b64('\r\n\r\na')).text, '\n\na');
+});
+
+test('outlineOf finds headings, but not in code, front matter, or rules', () => {
+  const text = '---\ntitle: x\n# no\n---\n# One *a* [b](c) #\n\nSetext\n------\n\n```md\n# no\n```\n~~~\n## no\n~~~\n\n- item\n---\n\npara\n\n---\n\n### `code` snake_case_name\n#not\n';
+  assert.deepEqual(outlineOf(text), [
+    { level: 1, text: 'One a b', line: 5 }, { level: 2, text: 'Setext', line: 7 }, { level: 3, text: 'code snake_case_name', line: 24 }]);
+  assert.deepEqual(outlineOf('plain'), []);
+});
+
+test('countWords counts words, not marks', () => {
+  assert.equal(countWords("# It's a **well-known** fact, 3.5 times.\n\n- [ ] x"), 7);
+  assert.equal(countWords(''), 0);
+  assert.equal(countWords('漢字 ok'), 3);
+});
+
+test('sourcePosition finds the same word in the source, past marks and link addresses', () => {
+  const at = (source, rendered, offset) => { const n = sourcePosition(source, rendered, offset); return `${source.slice(0, n)}|${source.slice(n)}`; };
+  assert.equal(at('see [setup](setup.md) then setup', 'see setup then setup', 17), 'see [setup](setup.md) then se|tup');
+  assert.equal(at('- **bold** _word_', 'bold word', 9), '- **bold** _word|_');
+  assert.equal(at('| a | b |', '\na\nb', 3), '| a | |b |');
+  assert.equal(sourcePosition('x', '...', 1), 0);
+  assert.equal(sourcePosition('nothing alike', 'word', 2), 0);
 });

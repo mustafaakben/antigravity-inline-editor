@@ -68,6 +68,12 @@ export const TOOLS = [
       name: { type: 'string' }, baseHash: { type: 'string' } } },
     _meta: app(['app']),
   },
+  {
+    name: 'save_settings',
+    description: 'Saves view settings, such as word wrap. Unknown settings are ignored.',
+    inputSchema: { type: 'object', required: ['settings'], properties: { settings: { type: 'object' } } },
+    _meta: app(['app']),
+  },
 ];
 
 export function dataDir(env = process.env) {
@@ -142,15 +148,42 @@ export class DraftStore {
   }
 }
 
+// View settings, shared by every file, because view frames have no lasting storage.
+const SETTINGS = {
+  wrap: value => typeof value === 'boolean',
+  numbers: value => typeof value === 'boolean',
+  wide: value => typeof value === 'boolean',
+  size: value => Number.isInteger(value) && value >= -3 && value <= 8,
+};
+const cleanSettings = value => Object.fromEntries(Object.entries(value && typeof value === 'object' ? value : {})
+  .filter(([key, setting]) => Object.hasOwn(SETTINGS, key) && SETTINGS[key](setting)));
+export class SettingsStore {
+  constructor(directory) { this.directory = directory; this.file = join(directory, 'settings.json'); this.queue = Promise.resolve(); }
+  async load() { try { return cleanSettings(JSON.parse(await readFile(this.file, 'utf8'))); } catch { return {}; } }
+  save(changes) {
+    const run = this.queue.then(async () => {
+      const settings = { ...await this.load(), ...cleanSettings(changes) };
+      await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      const temp = `${this.file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(settings), { mode: 0o600 });
+      await rename(temp, this.file);
+      return settings;
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+}
+
 const result = (structuredContent, text) => ({ content: [{ type: 'text', text }], structuredContent });
 
-export function createServer({ html, store }) {
+export function createServer({ html, store, settings = new SettingsStore(store.directory) }) {
   const tools = {
     edit_file: async ({ file } = {}) => result({ file: file ?? null },
       file?.name ? `Opened ${file.name} in Edits.` : 'Edits is open. Open a text file from the side panel to edit it.'),
     load_draft: async ({ name, baseHash }) => result({ draft: await store.load(name, baseHash) }, 'Draft loaded.'),
     save_draft: async ({ name, baseHash, draft, patch, position }) => result({ saved: await store.save(name, baseHash, patch ?? draft, position) }, 'Draft stored.'),
     clear_draft: async ({ name, baseHash }) => result({ cleared: await store.clear(name, baseHash) }, 'Draft cleared.'),
+    save_settings: async ({ settings: changes }) => result({ settings: await settings.save(changes) }, 'Settings saved.'),
   };
   // The only outside resource: Google Sans, from the same address Antigravity loads it from, so
   // the view's text matches the app when the user picked that font. No other network access.
@@ -173,7 +206,9 @@ export function createServer({ html, store }) {
     'resources/templates/list': () => ({ resourceTemplates: [] }),
     'resources/read': async ({ uri } = {}) => {
       if (uri !== UI_URI) throw Object.assign(new Error(`Unknown resource: ${uri}`), { code: -32002 });
-      return { contents: [{ ...resource, text: await html() }] };
+      return { contents: [{ ...resource, text: (await html()).replace('data-settings=""',
+        // Saved settings travel inside the page, so a file opens with them from the first paint.
+        `data-settings="${JSON.stringify(await settings.load()).replaceAll('"', '&quot;')}"`) }] };
     },
   };
   // Returns the response for one JSON-RPC message, or null for notifications.

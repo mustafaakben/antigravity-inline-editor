@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const viewPath = option('view', join(root, 'plugin/editor.html')), serverPath = option('server', join(root, 'plugin/server.mjs'));
-const OPENS = 7, KEYS = 30, IDLE = 5000;
+const OPENS = 7, KEYS = 30, IDLE = 5000, DRAGS = 60;
 
 let chromePath;
 for (const path of [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -121,9 +121,34 @@ try {
       results[`outside edit ${name}: script + layout (ms)`] = work(before, await metrics());
     }
 
+    // Selecting: drag the mouse down over the text, as a person does, then let go.
+    const drag = async mode => {
+      const mouse = (type, x, y) => call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await run(`(async () => { frame.contentDocument.querySelector(${JSON.stringify(mode === 'preview' ? '#preview' : '.cm-scroller')}).scrollTop = 0; await new Promise(r => setTimeout(r, 200)); return true; })()`);
+      const from = await metrics();
+      await mouse('mousePressed', 200, 90);
+      for (let i = 0; i < DRAGS; i++) { await mouse('mouseMoved', 200 + (i % 20) * 12, 90 + i * 9); await delay(16); }
+      await mouse('mouseReleased', 200 + ((DRAGS - 1) % 20) * 12, 90 + (DRAGS - 1) * 9);
+      await delay(250);
+      results[`select in ${mode} ${name}: script + layout per move (ms)`] = work(from, await metrics()) / DRAGS;
+      await mouse('mousePressed', 200, 90); await mouse('mouseReleased', 200, 90);
+    };
+    if (name.endsWith('.md')) await drag('preview');
+    if (name.endsWith('.md')) {
+      // The same with a selection that reaches far down the document, one step per frame.
+      await run(`(() => { const doc = frame.contentDocument, el = doc.querySelector('#preview p'); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 })); return true; })()`);
+      const from = await metrics();
+      await run(`(async () => { const doc = frame.contentDocument, all = [...doc.querySelectorAll('#preview p')], first = all[0].firstChild;
+        for (let i = 0; i < ${DRAGS}; i++) { const last = all[Math.floor((i + 1) * (all.length - 1) / ${DRAGS})]; doc.getSelection().setBaseAndExtent(first, 0, last, 1); await new Promise(requestAnimationFrame); } return true; })()`);
+      results[`select far in preview ${name}: script + layout per move (ms)`] = work(from, await metrics()) / DRAGS;
+      await run(`(() => { const w = frame.contentWindow; w.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); w.document.getSelection().removeAllRanges(); return true; })()`);
+    }
+
     // Typing: the main-thread cost of each key, then the traffic until the edit is saved.
     await run(`(() => { const d = frame.contentDocument; if (${name.endsWith('.md')}) d.getElementById('mode-edit').click(); return true; })()`);
     await delay(700);
+    await run(`(() => { frame.contentWindow.focus(); frame.contentDocument.querySelector('.cm-content').focus(); host.bytes = 0; host.calls = {}; return true; })()`);
+    await drag('editor');
     await run(`(() => { frame.contentWindow.focus(); frame.contentDocument.querySelector('.cm-content').focus(); host.bytes = 0; host.calls = {}; return true; })()`);
     before = await metrics();
     for (let i = 0; i < KEYS; i++) { await call('Input.insertText', { text: 'x' }); await delay(30); }

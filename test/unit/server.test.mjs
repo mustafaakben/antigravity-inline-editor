@@ -117,3 +117,15 @@ test('a drafts file that cannot be read is left alone', async () => withStore(as
   await assert.rejects(store.save('new.md', 'h', 'new'));
   assert.deepEqual(await readdir(dir), ['drafts.json']);
 }));
+
+test('settings are checked, kept, and put into the page', async () => withStore(async (store, dir) => {
+  const handle = createServer({ html: async () => '<main data-settings=""></main>', store });
+  const page = async () => (await rpc(handle, 'resources/read', { uri: UI_URI })).result.contents[0].text;
+  assert.equal(await page(), '<main data-settings="{}"></main>');
+  const call = settings => rpc(handle, 'tools/call', { name: 'save_settings', arguments: { settings } });
+  await call({ wrap: false, size: 2, evil: '"><script>', numbers: 'yes' });
+  await call({ size: 99 });
+  assert.equal(await page(), '<main data-settings="{&quot;wrap&quot;:false,&quot;size&quot;:2}"></main>');
+  await writeFile(join(dir, 'settings.json'), 'broken');
+  assert.equal(await page(), '<main data-settings="{}"></main>');
+}));

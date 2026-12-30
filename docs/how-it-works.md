@@ -26,6 +26,7 @@ the view (JSON-RPC over postMessage, src/host.js):
   • com.google.antigravity/resources/write { uri, blob }  → writes the file, answered by Antigravity
   • ui/update-model-context                                → Quote and Comment, attached to the next message
   • tools/call load_draft / save_draft / clear_draft       → recovery drafts, answered by server.mjs
+  • tools/call save_settings                               → view options, answered by server.mjs
 ```
 
 ## Server (`plugin/server.mjs`)
@@ -34,15 +35,17 @@ the view (JSON-RPC over postMessage, src/host.js):
 - `edit_file` is the file-viewer tool. Antigravity hides it from the model. It just echoes the file it was opened with.
 - `load_draft`, `save_draft`, and `clear_draft` are callable only by the view (`visibility: ["app"]`). View frames have no lasting storage, so recovery drafts live in `${PLUGIN_DATA}/drafts.json` (`~/.gemini/antigravity/plugin_data/inline-editor/`), written atomically with owner-only permissions. The server never drops a draft for its age or number; only `clear_draft` removes one, after the user saves or discards the edits. A damaged file is renamed to `drafts-damaged-<time>.json`.
 - The view receives an opaque URI, not the file's path, so drafts are keyed by file name plus a fingerprint of the exact disk contents they were based on. A draft holds only the changed region of that version. It is offered again only when the file on disk is unchanged since.
+- `save_settings` keeps the view options (wrap, line numbers, width, text size) in `settings.json` in the same folder. The server checks every value and writes them into the page it hands out, so a file opens with them from the first paint.
 - `INLINE_EDITOR_HTML` can point the server at another build of the view, for development. Antigravity fetches the view fresh each time a file opens.
 
 ## View (`src/`, built into `plugin/editor.html`)
 
 - `host.js` is a small MCP Apps client. It replaces the official SDK, whose schemas made up almost half of a page that Antigravity fetches and compiles on every open.
 - `main.js` loads the file, shows it, checks for a recovery draft, and runs autosave: read-before-write conflict detection, then write, then read-back verification. A failed write retries every 3 seconds. While there are no pending edits it re-reads the file every 2 seconds (every 2 to 15 seconds for files over about 400 KB) to pick up outside changes, because the host has no change notifications.
-- `editor-core.js` and `find-panel.js` are the CodeMirror 6 editor and find bar. Outside changes are applied as one minimal edit, so undo history survives disk syncs.
+- `editor-core.js` and `find-panel.js` are the CodeMirror 6 editor and find bar. `preview-find.js` is Find for the Preview; it draws matches with the CSS Custom Highlight API, so it never changes the page. Both bars are built from `find-dom.js`. Outside changes are applied as one minimal edit, so undo history survives disk syncs.
 - `languages.js` holds the grammars. They, the editor, and the Preview are loaded with `require()`, which the build turns into run-once initializers, so a file only pays for what it uses.
 - `preview.js` renders the Markdown Preview with markdown-it, one top-level block at a time. The first screen appears at once, the rest streams in, and updates replace only the blocks that changed. Code is colored as it nears the screen. Raw HTML is escaped, so the preview cannot run code in a view that can write files.
+- Double-click and task ticks in the Preview map back to the source through the line numbers every rendered block carries. A tick is an ordinary edit made through the editor, so it saves, undoes, and detects conflicts the same way.
 - `text.js` decodes and encodes file bytes, keeping line endings and the byte order mark, and formats Quote and Comment.
 - Colors come from the MCP Apps host style variables (`--color-background-primary`, `--color-text-primary`, …) that Antigravity derives from its theme, with fallbacks for every token.
 - `npm run build` bundles everything into `plugin/editor.html`, because the view's default CSP blocks external scripts and styles.

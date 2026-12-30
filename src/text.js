@@ -71,6 +71,56 @@ export function fingerprint(base64) {
 
 export const isMarkdown = name => /\.(md|markdown|mdx)$/i.test(name);
 
+// The headings of a Markdown text, for the outline: { level, text, line }, with 1-based lines.
+export function outlineOf(text) {
+  const headings = [], lines = text.split('\n');
+  let fence = null, start = 0;
+  if (lines[0] === '---') { const end = lines.indexOf('---', 1); if (end > 0) start = end + 1; }
+  const add = (level, raw, line) => {
+    const label = raw.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|~~|`)/g, '').replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, '$1$2').trim();
+    if (label) headings.push({ level, text: label, line });
+  };
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i], mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null; continue; }
+    if (mark) { fence = mark[1]; continue; }
+    const atx = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (atx) add(atx[1].length, atx[2], i + 1);
+    else if (i > start && /^ {0,3}(=+|-+)[ \t]*$/.test(line) && /^ {0,3}[^\s#>|*+-]/.test(lines[i - 1]) && (i - 1 === start || !lines[i - 2].trim()))
+      add(line.includes('=') ? 1 : 2, lines[i - 1], i);
+  }
+  return headings;
+}
+
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+(?:['’.,-][\p{L}\p{N}]+)*/gu;
+export function countWords(text) {
+  let count = 0;
+  for (WORD.lastIndex = 0; WORD.test(text);) count++;
+  return count;
+}
+
+// Finds a place in rendered text (offset) again in the Markdown source it came from: the same word,
+// the same time it occurs. Link addresses are skipped, since they are not in the rendered text.
+export function sourcePosition(source, rendered, offset) {
+  const isWord = char => char !== undefined && /[\p{L}\p{N}]/u.test(char);
+  let start = Math.min(offset, rendered.length);
+  if (!isWord(rendered[start])) while (start > 0 && !isWord(rendered[start - 1])) start--;
+  let end = start;
+  while (isWord(rendered[start - 1])) start--;
+  while (isWord(rendered[end])) end++;
+  const word = rendered.slice(start, end);
+  if (!word) return 0;
+  const places = text => {
+    const found = [];
+    for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length))
+      if (!isWord(text[at - 1]) && !isWord(text[at + word.length])) found.push(at);
+    return found;
+  };
+  const targets = places(source.replace(/\]\([^)\n]*\)/g, match => ']' + ' '.repeat(match.length - 1)));
+  const at = targets[Math.min(places(rendered.slice(0, start) + ' ').length, targets.length - 1)];
+  return at === undefined ? 0 : at + Math.min(word.length, Math.max(0, offset - start));
+}
+
 export const clip = (text, max, keepEnd) => text.length <= max ? text :
   keepEnd ? `…${text.slice(-max)}` : `${text.slice(0, max)}…`;
 export const attr = text => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

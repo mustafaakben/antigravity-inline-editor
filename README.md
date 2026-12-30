@@ -11,12 +11,14 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 
 ## Features
 
-- **Edit in place.** Supported files open in Edits in the side panel. Markdown opens in **Preview**, with an **Edit** button to switch to the editor. Code gets line numbers and syntax colors, and follows the app's light and dark themes.
+- **Edit in place.** Supported files open in Edits in the side panel. Markdown opens in **Preview**, with an **Edit** button to switch to the editor. Double-click a word in the Preview to edit right there. Code gets line numbers and syntax colors, and follows the app's light and dark themes.
 - **Autosave.** Changes are written 0.8 seconds after you stop typing, then read back to verify. ⌘S / Ctrl+S saves immediately.
 - **Outside changes sync in.** When an agent or another app changes the file, Edits picks it up within about 2 seconds (files over about 400 KB are checked less often, up to every 15 seconds, and whenever you return to the pane). If the disk changes while you have pending edits, you choose between **Use disk version** and **Keep mine**.
 - **Undo and redo.** ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Shift+Z) and toolbar buttons work across autosaves, including undoing an accidental Replace All.
-- **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds; ⌥⌘F (Ctrl+Alt+F) adds replace.
-- **Quote and Comment.** Select text in Preview or Edit, then choose **Quote** or **Comment** in the popup or the toolbar. The selection, its line numbers, and the surrounding lines are attached to your next message in the conversation.
+- **Markdown tools.** Formatting buttons and shortcuts (⌘B, ⌘I, ⌘K), an outline of the headings, and tasks you can tick in the Preview.
+- **View options.** Wrap lines (⌥Z), line numbers, reading width, and text size, remembered for every file.
+- **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds, in the Preview too; ⌥⌘F (Ctrl+Alt+F) adds replace.
+- **Quote and Comment.** Select text in Preview or Edit, then choose **Quote** or **Comment** in the popup. The selection, its line numbers, and the surrounding lines are attached to your next message in the conversation.
 - **Crash recovery.** Unsaved edits are kept in a private local file and restored when you reopen the file.
 
 Keyboard shortcuts are shown with macOS symbols; on Windows and Linux use Ctrl for ⌘ and Alt for ⌥.
@@ -56,7 +58,7 @@ If Antigravity was already open, **quit and reopen it once** so it starts the pl
 
 ## Usage
 
-Open a supported file in the side panel. Markdown opens in Preview; choose **Edit** to change it. The status at the top reads **Saving…** while a write is pending and **Saved** once it is on disk.
+Open a supported file in the side panel. Markdown opens in Preview; choose **Edit** to change it. The status at the bottom reads **Saving…** while a write is pending and **Saved** once it is on disk.
 
 ```sh
 antigravity-inline-editor status      # plugin version, Antigravity version, leftovers from 0.6
@@ -68,7 +70,7 @@ If you installed from a clone, run `node bin/cli.mjs <command>` from the clone.
 ### Limits
 
 - Files up to 10 MB of UTF-8 text. Edits refuses files with mixed line endings rather than change them.
-- Images in the Markdown Preview do not load, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs do.
+- Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs do.
 - Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.
 - Antigravity handles ⌘L and some other shortcuts itself, so use the Quote and Comment buttons.
 

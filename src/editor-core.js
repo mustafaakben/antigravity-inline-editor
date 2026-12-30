@@ -1,7 +1,7 @@
 import { basicSetup } from "codemirror";
 import { EditorState, EditorSelection, Compartment, Prec, Text, Transaction } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
-import { indentWithTab, undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
+import { EditorView, keymap, Decoration, ViewPlugin } from "@codemirror/view";
+import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.js";
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
@@ -11,12 +11,13 @@ import { changedRange } from "./text.js";
 
 // Colors come from the host's MCP Apps style variables (see styles.css), with fallbacks.
 const theme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--edits-bg)", color: "var(--edits-fg)", fontSize: "12px" },
+  "&": { height: "100%", backgroundColor: "var(--edits-bg)", color: "var(--edits-fg)", fontSize: "calc(13px + var(--edits-step) * 1px)" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { overflow: "auto", fontFamily: "var(--edits-mono)", lineHeight: "1.6" },
-  ".cm-content": { padding: "8px 0", caretColor: "var(--edits-fg)" },
-  ".cm-line": { padding: "0 12px" },
-  ".cm-gutters": { backgroundColor: "transparent", color: "var(--edits-muted)", border: "none", paddingRight: "8px" },
+  ".cm-scroller": { overflow: "auto", fontFamily: "var(--edits-mono)", lineHeight: "1.65" },
+  ".cm-content": { padding: "12px 0 40vh", caretColor: "var(--edits-fg)" },
+  ".cm-line": { padding: "0 20px 0 12px" },
+  ".cm-gutters": { backgroundColor: "transparent", color: "var(--edits-faint)", border: "none" },
+  ".cm-lineNumbers .cm-gutterElement": { paddingLeft: "12px" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--edits-active-line)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--edits-fg)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--edits-selection) !important" },
@@ -40,10 +41,99 @@ function neighbor(doc, number, step) {
   return "";
 }
 
-function create({ parent, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {} }) {
+// Wrapped lines keep the indent of the text they continue, so lists and code stay readable.
+const MARKER = /^ *(?:>+ ?)*(?:(?:[-*+]|\d+[.)]) +(?:\[[ xX]\] )?)?/, INDENT = /^ */;
+const hangingIndent = markdown => ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = this.build(view); }
+  update(update) { if (update.docChanged || update.viewportChanged) this.decorations = this.build(update.view); }
+  build(view) {
+    const marks = [];
+    for (const { from, to } of view.visibleRanges) for (let at = from; at <= to;) {
+      const line = view.state.doc.lineAt(at), width = Math.min(40, (markdown ? MARKER : INDENT).exec(line.text)[0].length);
+      if (width && line.length > 16) marks.push(Decoration.line({ attributes: { style: `text-indent:-${width}ch;padding-left:calc(12px + ${width}ch)` } }).range(line.from));
+      at = line.to + 1;
+    }
+    return Decoration.set(marks);
+  }
+}, { decorations: plugin => plugin.decorations });
+
+// ---- Markdown formatting -----------------------------------------------------------------------
+
+// Puts marks such as ** around the selection, or takes them away when they are already there.
+function toggleMark(view, mark) {
+  const { state } = view, size = mark.length;
+  if (state.readOnly) return true;
+  view.dispatch(state.changeByRange(range => {
+    let { from, to } = range;
+    if (range.empty) { const word = state.wordAt(from); if (word) ({ from, to } = word); }
+    const text = state.sliceDoc(from, to), run = mark[0];
+    const outer = state.sliceDoc(from - size, from) === mark && state.sliceDoc(to, to + size) === mark &&
+      // One * inside ** is bold, not italic.
+      (size > 1 || (state.sliceDoc(from - 2, from - 1) !== run && state.sliceDoc(to + 1, to + 2) !== run) || state.sliceDoc(from - 3, from) === run.repeat(3));
+    if (outer) return { changes: [{ from: from - size, to: from }, { from: to, to: to + size }], range: EditorSelection.range(range.anchor - size, range.head - size) };
+    if (text.length > size * 2 && text.startsWith(mark) && text.endsWith(mark) && !(size === 1 && text[1] === run))
+      return { changes: { from, to, insert: text.slice(size, -size) }, range: EditorSelection.range(from, to - size * 2) };
+    return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(range.anchor + size, range.head + size) };
+  }), { userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+// Typing a mark over a selection wraps the selection instead of replacing it.
+const wrapSelection = EditorView.inputHandler.of((view, from, to, text) => {
+  if (!["*", "_", "`", "~"].includes(text) || view.state.readOnly || view.state.selection.ranges.some(range => range.empty)) return false;
+  view.dispatch(view.state.changeByRange(range => ({ changes: [{ from: range.from, insert: text }, { from: range.to, insert: text }],
+    range: EditorSelection.range(range.anchor + 1, range.head + 1) })), { userEvent: "input.type" });
+  return true;
+});
+function insertLink(view) {
+  const { state } = view, { from, to } = state.selection.main;
+  if (state.readOnly) return true;
+  const text = state.sliceDoc(from, to), isUrl = /^https?:\/\/\S+$/.test(text);
+  const insert = isUrl ? `[](${text})` : `[${text}](url)`;
+  view.dispatch({ changes: { from, to, insert }, userEvent: "input.format", scrollIntoView: true,
+    selection: isUrl || !text ? { anchor: from + 1 } : { anchor: from + text.length + 3, head: from + text.length + 6 } });
+  return true;
+}
+// Changes the start of every selected line. next(lines) returns a function from line to new line.
+function changeLines(view, next) {
+  const { state } = view, { from, to } = state.selection.main;
+  if (state.readOnly) return true;
+  const lines = [];
+  for (let at = from; at <= to;) { const line = state.doc.lineAt(at); lines.push(line); at = line.to + 1; }
+  if (lines.length > 1 && lines.at(-1).from === to) lines.pop();
+  const used = lines.length > 1 ? lines.filter(line => line.text.trim()) : lines;
+  const change = next(used.map(line => line.text));
+  view.dispatch({ changes: used.map(line => {
+    const text = change(line.text);
+    let same = 0; // Keep the shared ending in place, so the cursor stays with its text.
+    while (same < Math.min(text.length, line.length) && text.at(-1 - same) === line.text.at(-1 - same)) same++;
+    return { from: line.from, to: line.to - same, insert: text.slice(0, text.length - same) };
+  }), userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+const LIST = /^(\s*)(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/;
+const FORMATS = {
+  bold: view => toggleMark(view, "**"), italic: view => toggleMark(view, "*"), code: view => toggleMark(view, "`"), link: insertLink,
+  // Each press goes one level down: text, #, ##, ###, text.
+  heading: view => changeLines(view, ([first]) => {
+    const level = /^(#{1,6})\s/.exec(first ?? "")?.[1].length ?? 0, prefix = level >= 3 ? "" : `${"#".repeat(level + 1)} `;
+    return text => prefix + text.replace(/^#{1,6}\s+/, "");
+  }),
+  list: view => changeLines(view, texts => {
+    const on = texts.every(text => /^\s*[-*+]\s+(?!\[[ xX]\]\s)/.test(text));
+    return text => text.replace(LIST, on ? "$1" : "$1- ");
+  }),
+  task: view => changeLines(view, texts => {
+    const on = texts.every(text => /^\s*[-*+]\s+\[[ xX]\]\s/.test(text));
+    return text => text.replace(LIST, on ? "$1" : "$1- [ ] ");
+  }),
+};
+
+function create({ parent, markdown = false, wrap = true, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {} }) {
   const documents = new Map();
   let textOf = null, textValue = "";
-  const readOnly = new Compartment();
+  const readOnly = new Compartment(), wrapping = new Compartment();
+  let wrapped = wrap;
+  const wrapExtension = () => wrapped ? [EditorView.lineWrapping, hangingIndent(markdown)] : [];
   let currentUri = uri, locked = false, hostChange = false, frame = 0, destroyed = false, selectionFrame = 0;
   // Layout reads are not allowed inside update listeners, so selection consumers run next frame.
   const notifySelection = () => {
@@ -71,10 +161,12 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     });
   };
   const extensions = (fileUri) => [
-    basicSetup, theme, syntaxHighlighting(classHighlighter), languageForFile(fileUri), EditorView.lineWrapping, indentUnit.of("  "), EditorState.tabSize.of(2),
-    search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
+    basicSetup, theme, syntaxHighlighting(classHighlighter), languageForFile(fileUri), wrapping.of(wrapExtension()), indentUnit.of("  "), EditorState.tabSize.of(2),
+    ...(markdown ? [wrapSelection] : []), search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
+      ...(markdown ? [["Mod-b", "bold"], ["Mod-i", "italic"], ["Mod-k", "link"]].map(([key, format]) =>
+        ({ key, preventDefault: true, run: FORMATS[format] })) : []),
       indentWithTab, ...searchKeymap,
     ])),
     EditorView.domEventHandlers({
@@ -189,20 +281,52 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     redo() { redo(view); view.focus(); },
     get history() { return { undo: undoDepth(view.state), redo: redoDepth(view.state) }; },
     get hasSelection() { return !view.state.selection.main.empty; },
-    // Where the selection ends on screen, without collecting its text.
-    selectionRect() {
-      const { from, to, head } = view.state.selection.main;
-      const coords = from === to ? null : view.coordsAtPos(head, head === from ? 1 : -1);
-      return coords && { left: coords.left, top: coords.top, bottom: coords.bottom };
+    // Where the selection starts and ends on screen, without collecting its text. An end that is
+    // scrolled far away has no place.
+    selectionEnds() {
+      const { from, to } = view.state.selection.main;
+      return from === to ? null : { backward: view.state.selection.main.head === from, start: view.coordsAtPos(from, 1), end: view.coordsAtPos(to, -1) };
     },
+    get cursor() {
+      const { main } = view.state.selection, line = view.state.doc.lineAt(main.head);
+      return { line: line.number, column: main.head - line.from + 1, selected: main.to - main.from };
+    },
+    sliceSelection() { const { from, to } = view.state.selection.main; return view.state.sliceDoc(from, to); },
+    format(name) { FORMATS[name](view); view.focus(); },
+    setWrap(value) {
+      if (wrapped === value) return;
+      wrapped = value;
+      view.dispatch({ effects: wrapping.reconfigure(wrapExtension()) });
+    },
+    // Fonts, sizes, or gutters changed outside the editor's knowledge.
+    remeasure() { view.requestMeasure(); },
+    // The line at the top of the screen, with a fraction for how far into it the screen starts.
+    topLine() {
+      const top = view.scrollDOM.scrollTop;
+      if (top < 8) return 1;
+      const block = view.lineBlockAtHeight(top - view.documentPadding.top + 4);
+      return view.state.doc.lineAt(block.from).number + Math.max(0, Math.min(.99, (top - view.documentPadding.top - block.top) / (block.height || 1)));
+    },
+    scrollToLine(number) {
+      const { doc } = view.state;
+      view.dispatch({ effects: EditorView.scrollIntoView(doc.line(Math.max(1, Math.min(doc.lines, Math.floor(number)))).from, { y: "start", yMargin: 4 }) });
+    },
+    // Puts the cursor at a position, at a height within the pane (in pixels) when one is given.
+    placeCursor(at, height) {
+      const position = Math.max(0, Math.min(view.state.doc.length, at));
+      view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, height === undefined ? { y: "center" } :
+        { y: "start", yMargin: Math.max(4, height) }) });
+    },
+    lineStart(number) { const { doc } = view.state; return doc.line(Math.max(1, Math.min(doc.lines, number))).from; },
+    // Always an undo step of its own.
+    replace(from, to, insert) { view.dispatch({ changes: { from, to, insert }, userEvent: "input", annotations: isolateHistory.of("full") }); },
     // Describes the main nonempty selection with 1-based inclusive lines and nearby context.
     selection() {
-      const { from, to, head } = view.state.selection.main;
+      const { from, to } = view.state.selection.main;
       if (from === to) return null;
       const doc = view.state.doc, first = doc.lineAt(from);
       let last = doc.lineAt(to);
       if (last.from === to && last.number > first.number) last = doc.line(last.number - 1);
-      const coords = view.coordsAtPos(head, head === from ? 1 : -1);
       return {
         text: doc.sliceString(from, to), startLine: first.number, endLine: last.number,
         linePrefix: doc.sliceString(first.from, from), lineSuffix: doc.sliceString(Math.min(to, last.to), last.to),
@@ -210,7 +334,6 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
         // Matches Raw's comment anchors: 50 adjacent characters without line breaks.
         textBefore: doc.sliceString(Math.max(0, from - 200), from).replace(/\n/g, "").slice(-50),
         textAfter: doc.sliceString(to, Math.min(doc.length, to + 200)).replace(/\n/g, "").slice(0, 50),
-        rect: coords && { left: coords.left, top: coords.top, bottom: coords.bottom },
       };
     },
     setReadOnly(value) {

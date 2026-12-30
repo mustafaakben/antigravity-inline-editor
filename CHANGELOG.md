@@ -7,7 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
-- Files open faster. The view is 40% smaller (it no longer bundles the MCP Apps SDK), and it sets up the editor, the Preview, and each language only when a file needs them.
+- New design, matched to Antigravity 2.43: its colors, code colors, rounded controls, thin scrollbars, and solid floating surfaces in light and dark. One toolbar stays in place in both modes, and a status bar shows the save state, cursor position, and length.
+- The Preview uses a readable column width (**Full width** turns it off), table columns never split words, and front matter shows as a small table.
+- Selecting text is lighter. Nothing is measured or drawn while you select or scroll; the Quote and Comment pill appears when you let go.
+- Images the Preview cannot load show as a labeled chip instead of a broken picture.
+- Files open faster. The view is about 40% smaller (it no longer bundles the MCP Apps SDK), and it sets up the editor, the Preview, and each language only when a file needs them.
 - A file is shown as soon as it is read; the check for a recovery draft happens right after, and editing starts when it is done.
 - Long Markdown files show their first screen at once and stream in the rest. When the file changes, the Preview replaces only the blocks that changed, so the page keeps its place.
 - Typing no longer copies the whole document on every key, and recovery drafts store only the changed text.
@@ -15,7 +19,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The find bar no longer searches the whole file again each time the cursor moves.
 
 ### Added
-- `npm run bench` measures opening, typing, saving, and idle cost in headless Chrome.
+- Double-click in the Preview to edit at that word. **E** also switches to Edit, and ⇧⌘V switches back and forth. Both modes keep your place.
+- Tick tasks in the Preview. The change is saved, and ⌘Z takes it back.
+- Find in the Preview (⌘F), with match case and whole word.
+- An outline of the headings, in both modes.
+- Formatting buttons for Markdown, with ⌘B, ⌘I, and ⌘K. Typing `*`, `_`, `` ` ``, or `~` over a selection wraps it.
+- View options: wrap lines (⌥Z), line numbers, full width, text size, and copy the whole file. They are remembered for every file.
+- Wrapped lines keep their indent, and code blocks in the Preview wrap too.
+- GitHub-style alerts (`> [!NOTE]` and the rest), links to headings, and a button that copies a table as Markdown.
+- `npm run bench` measures opening, selecting, typing, saving, and idle cost in headless Chrome.
 
 ### Fixed
 - Recovery drafts are no longer deleted without asking. Drafts older than 30 days, and all but the newest 200, used to be dropped the next time any file was edited. A draft now stays until you save or discard those edits.
