@@ -42,6 +42,12 @@ For developers:
 
 ### Changed
 
+Speed:
+- **A file left alone costs far less.** Edits re-reads a file to notice outside changes. After about 10 seconds with no change and nobody using the pane, it now checks less often, down to every 10 seconds, which cuts that traffic by about 80%. A change, or any use of the pane, brings back the 2 second pace at once.
+- Long Markdown files open with about 15% less work, because only the first screens are read before the page shows.
+- The editor and the file's language are set up while Antigravity is still reading the file.
+- The page is 17 KB smaller: unused lint code is no longer bundled.
+
 Behavior to know about:
 - C and Q in the Preview now type letters. Comment and quote with ⌥⌘C and ⌥⌘L, or with the popup.
 - A quote from the Preview holds the text as it is in the file, including marks inside the selection.

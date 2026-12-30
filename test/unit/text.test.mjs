@@ -1,7 +1,7 @@
 // The view's pure text helpers, tested without a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint, changedRange, applyChange, outlineOf, countWords, sourcePosition } from '../../src/text.js';
+import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint, changedRange, applyChange, outlineOf, countWords, sourcePosition, syncDelay } from '../../src/text.js';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 
 test('decode normalizes CRLF and remembers the format', () => {
@@ -120,4 +120,13 @@ test('sourcePosition finds the same word in the source, past marks and link addr
   assert.equal(at('| a | b |', '\na\nb', 3), '| a | |b |');
   assert.equal(sourcePosition('x', '...', 1), 0);
   assert.equal(sourcePosition('nothing alike', 'word', 2), 0);
+});
+
+test('syncDelay keeps the pace while a file is fresh, then slows down to a limit', () => {
+  assert.deepEqual([0, 1, 4].map(quiet => syncDelay(1000, quiet)), [2000, 2000, 2000]);
+  assert.deepEqual([5, 6, 7, 50].map(quiet => syncDelay(1000, quiet)), [4000, 8000, 10000, 10000]);
+  // A large file is already checked seldom, and is never checked more often for being quiet.
+  assert.equal(syncDelay(2_000_000, 0), 7812.5);
+  assert.equal(syncDelay(2_000_000, 9), 10000);
+  assert.deepEqual([0, 9].map(quiet => syncDelay(50_000_000, quiet)), [15000, 15000]);
 });

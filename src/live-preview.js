@@ -190,7 +190,8 @@ function frontMatterEnd(doc) {
 }
 
 const blockField = actions => StateField.define({
-  create(state) { return blocksOf(state, ensureSyntaxTree(state, Math.min(state.doc.length, 30_000), 40) ?? syntaxTree(state), actions); },
+  // The first screens only: the rest is read in the background, and update() follows it.
+  create(state) { return blocksOf(state, ensureSyntaxTree(state, Math.min(state.doc.length, 8_000), 40) ?? syntaxTree(state), actions); },
   update(value, tr) {
     const tree = syntaxTree(tr.state);
     // An open block stays open, and a closed one closed, until the pointer is released.

@@ -13,7 +13,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const viewPath = option('view', join(root, 'plugin/editor.html')), serverPath = option('server', join(root, 'plugin/server.mjs'));
-const OPENS = 7, KEYS = 30, IDLE = 5000, DRAGS = 60;
+// --settle and --idle (ms) move and stretch the idle measurement, to see a file that has been left alone.
+const OPENS = 7, KEYS = 30, IDLE = Number(option('idle', 5000)), SETTLE = Number(option('settle', 1200)), DRAGS = 60;
 
 let chromePath;
 for (const path of [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -105,7 +106,7 @@ try {
     results[`open ${name}: main thread (ms)`] = median(cpu) * 1000;
 
     if (name.startsWith('small.md')) continue;
-    await delay(1200);
+    await delay(SETTLE);
     await run(`host.bytes = 0; host.calls = {}; true`);
     let before = await metrics();
     await delay(IDLE);

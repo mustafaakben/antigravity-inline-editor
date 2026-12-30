@@ -69,6 +69,15 @@ export function fingerprint(base64) {
   return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}-${base64.length.toString(36)}`;
 }
 
+// How long to wait before the next check for outside changes (ms). A check re-reads the whole file,
+// so large files are checked less often. After `quiet` checks in a row found nothing new, the wait
+// doubles each time, up to SYNC_SLOW; a change, or any use of the pane, starts over at the full pace.
+const SYNC_FAST = 2000, SYNC_MAX = 15000, SYNC_BYTES_PER_MS = 256, SYNC_QUIET = 5, SYNC_SLOW = 10000;
+export function syncDelay(bytes, quiet = 0) {
+  const pace = Math.max(SYNC_FAST, Math.min(SYNC_MAX, bytes / SYNC_BYTES_PER_MS));
+  return Math.min(Math.max(pace, SYNC_SLOW), pace * 2 ** Math.max(0, quiet - SYNC_QUIET + 1));
+}
+
 export const isMarkdown = name => /\.(md|markdown|mdx)$/i.test(name);
 
 // The headings of a Markdown text, for the outline: { level, text, line }, with 1-based lines.

@@ -1,14 +1,34 @@
-import { basicSetup } from "codemirror";
 import { EditorState, EditorSelection, Compartment, Prec, Text, Transaction } from "@codemirror/state";
-import { EditorView, keymap, Decoration, ViewPlugin } from "@codemirror/view";
-import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory } from "@codemirror/commands";
-import { search, searchKeymap } from "@codemirror/search";
+import { EditorView, keymap, Decoration, ViewPlugin, lineNumbers, highlightActiveLineGutter, highlightSpecialChars, drawSelection, dropCursor,
+  rectangularSelection, crosshairCursor, highlightActiveLine } from "@codemirror/view";
+import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory, history, defaultKeymap, historyKeymap } from "@codemirror/commands";
+import { closeBrackets, autocompletion, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.js";
-import { indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { indentUnit, syntaxHighlighting, syntaxTree, foldGutter, indentOnInput, defaultHighlightStyle, bracketMatching, foldKeymap } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { languageForFile } from "./languages.js";
 import { livePreview } from "./live-preview.js";
 import { changedRange } from "./text.js";
+
+// CodeMirror's basic setup, without the lint keys: Edits has no linter, and they brought its code along.
+const basicSetup = () => [
+  lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter(), drawSelection(), dropCursor(),
+  EditorState.allowMultipleSelections.of(true), indentOnInput(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  bracketMatching(), closeBrackets(), autocompletion(), rectangularSelection(), crosshairCursor(), highlightActiveLine(),
+  highlightSelectionMatches(),
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap]),
+];
+
+// Sets up the language of a file ahead of the editor, while the file itself is still being read.
+let warmed = null;
+export const warm = name => { warmed = { name, language: languageForFile(name) }; };
+// The language that warm() set up for this file, or a new one. Used once: an editor keeps its own.
+function languageOf(name) {
+  const ready = warmed?.name === name ? warmed.language : languageForFile(name);
+  warmed = null;
+  return ready;
+}
 
 // Colors come from the host's MCP Apps style variables (see styles.css), with fallbacks.
 const theme = EditorView.theme({
@@ -191,7 +211,7 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
     });
   };
   const extensions = (fileUri) => [
-    basicSetup, theme, syntaxHighlighting(classHighlighter), languageForFile(fileUri), wrapping.of(wrapExtension()), indentUnit.of("  "), EditorState.tabSize.of(2),
+    basicSetup(), theme, syntaxHighlighting(classHighlighter), languageOf(fileUri), wrapping.of(wrapExtension()), indentUnit.of("  "), EditorState.tabSize.of(2),
     ...(markdown ? [wrapSelection] : []), search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },

@@ -4,13 +4,13 @@
 // the user's next message as model context.
 import { createHost, applyTheme, applyStyleVariables, applyFontCss } from './host.js';
 import { decode, encode, fingerprint, changedRange, applyChange, isMarkdown, formatQuote, formatComment, contextBlocks, attachmentLabel,
-  outlineOf, slugOf, countWords } from './text.js';
+  outlineOf, slugOf, countWords, syncDelay } from './text.js';
 import { DEBUG, debug, debugSink } from './debug.js';
 
 const VERSION = '0.7.0';
 const AUTOSAVE_DELAY = 800, RETRY_DELAY = 3000, DRAFT_DELAY = 400;
-// Outside changes are found by re-reading the file, so large files are checked less often.
-const SYNC_INTERVAL = 2000, SYNC_MAX = 15000, SYNC_BYTES_PER_MS = 256;
+// Outside changes are found by re-reading the file; text.js (syncDelay) sets the pace.
+const SYNC_INTERVAL = 2000;
 const WRITE_METHOD = 'com.google.antigravity/resources/write';
 const RESOURCES_KEY = 'com.google.antigravity/resources';
 const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -62,6 +62,7 @@ function ensureEditor() {
     parent: ui.code, uri: state.file.name, text: state.text, markdown: state.markdown, live: state.mode === 'preview', wrap: settings.wrap,
     onChange() {
       if (!state.loaded) return;
+      quiet = 0;
       state.revision++; state.restored = false;
       if (!state.conflict) { state.error = false; state.message = ''; }
       scheduleDraft(); scheduleSave(); requestRender(); scheduleStats();
@@ -255,9 +256,13 @@ async function load() {
   Object.assign(state, { loading: true, loaded: false, settled: false, error: false, message: '', restored: false, draftStored: false });
   render();
   try {
-    const disk = await readDisk();
+    const reading = readDisk();
+    // The editor and the file's language are set up while Antigravity reads the file.
+    if (!editor) try { require('./editor-core.js').warm(file.name); } catch { /* create() reports it */ }
+    const disk = await reading;
     if (state.file !== file) return;
     const text = adopt(disk);
+    quiet = 0;
     state.loaded = true; state.conflict = false;
     // Show the file right away; editing starts once the recovery check below is done.
     showDocument(text);
@@ -369,18 +374,20 @@ async function syncFromDisk() {
   state.syncing = true;
   try {
     const { file, revision } = state, disk = await readDisk();
+    if (state.file === file && disk === state.baseline) quiet++;
     if (state.file !== file || disk === state.baseline || dirty() || state.saving || state.revision !== revision) return;
+    quiet = 0;
     showDocument(adopt(disk));
     notice('Updated with changes made outside Edits.');
   } catch { /* A transient read failure is retried on the next interval. */ }
   finally { state.syncing = false; }
 }
-let syncTimer = 0;
+let syncTimer = 0, quiet = 0; // quiet: checks in a row that found the file unchanged.
 async function syncLoop() {
   clearTimeout(syncTimer);
   await syncFromDisk();
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(syncLoop, Math.max(SYNC_INTERVAL, Math.min(SYNC_MAX, state.baseline.length / SYNC_BYTES_PER_MS)));
+  syncTimer = setTimeout(syncLoop, syncDelay(state.baseline.length, quiet));
 }
 
 // ---- Quote and Comment -------------------------------------------------------------------------
@@ -745,10 +752,15 @@ for (const type of ['focus', 'resize']) window.addEventListener(type, () => { if
 document.addEventListener('visibilitychange', () => { if (visible()) wake(); });
 let lastWake = 0;
 function wake() {
+  quiet = 0;
   if (performance.now() - lastWake < SYNC_INTERVAL) return;
   lastWake = performance.now();
   syncLoop();
 }
+// Someone is using the pane: back to the full pace, with a check right away if it had slowed down.
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) window.addEventListener(type, () => {
+  if (syncDelay(state.baseline.length, quiet) > syncDelay(state.baseline.length, 0)) wake(); else quiet = 0;
+}, { capture: true, passive: true });
 syncTimer = setTimeout(syncLoop, SYNC_INTERVAL);
 window.addEventListener('blur', () => {
   if (!state.attachments.length || !ui.composer.hidden) return;
