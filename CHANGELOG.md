@@ -86,6 +86,7 @@ Speed:
 - While you write a comment in the Preview, the text it is about stays marked. Cancel brings the selection back.
 - A file that Antigravity does not let Edits change, such as one in a remote project, now says so at the top. Before, the Preview gave no reason.
 - Enter on an empty bullet leaves the list, and the next words no longer count as part of the last bullet.
+- **You can leave a code block at the end of a file.** Press ↓ on its last line, click below it, or press ⌘⏎ anywhere in it, and go on with normal text. A missing closing fence is added. Before, everything you typed there stayed code, or landed on the closing fence and broke it.
 - Table columns no longer split words in the middle.
 - Links to a heading in the same file now work.
 - Images the Preview cannot load show as a labeled chip instead of a broken picture.

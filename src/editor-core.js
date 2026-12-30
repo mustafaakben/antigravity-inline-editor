@@ -5,7 +5,7 @@ import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory, histor
 import { closeBrackets, autocompletion, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.js";
-import { indentUnit, syntaxHighlighting, syntaxTree, foldGutter, indentOnInput, defaultHighlightStyle, bracketMatching, foldKeymap } from "@codemirror/language";
+import { indentUnit, syntaxHighlighting, syntaxTree, ensureSyntaxTree, foldGutter, indentOnInput, defaultHighlightStyle, bracketMatching, foldKeymap } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { languageForFile } from "./languages.js";
 import { livePreview } from "./live-preview.js";
@@ -146,6 +146,64 @@ function leaveList({ state, dispatch }) {
     userEvent: "input", scrollIntoView: true }));
   return true;
 }
+// The fenced code block that holds the cursor, or null.
+function codeAround(state) {
+  const { head } = state.selection.main;
+  let found = null;
+  (ensureSyntaxTree(state, head, 100) ?? syntaxTree(state)).iterate({ from: head, to: head, enter(ref) {
+    if (found) return false;
+    if (ref.name === "FencedCode") { found = ref.node; return false; }
+  } });
+  return found;
+}
+// Puts the cursor on a normal line under the code block it is in. Without a closing fence everything
+// down to the end of the file is code, so a missing one is written first.
+function leaveCode({ state, dispatch }) {
+  if (state.readOnly || state.selection.ranges.length > 1) return false;
+  const node = codeAround(state);
+  if (!node) return false;
+  const { doc, lineBreak } = state, [open, close] = node.getChildren("CodeMark"), last = doc.lineAt(node.to);
+  let from = last.to, insert = "";
+  if (!close) {
+    // In a list or a quote the closing fence needs the same start as the lines of code.
+    const first = doc.lineAt(open.from), prefix = first.text.slice(0, open.from - first.from).replace(/[^>\s]/g, " ");
+    const quotes = prefix.split(">").length - 1, blank = new RegExp(`^(?:\\s*>){0,${quotes}}\\s*$`).test(last.text);
+    // An empty last line becomes the fence; any other line stays as it is.
+    if (blank && last.from > first.from) from = last.from; else insert = lineBreak;
+    insert += prefix + doc.sliceString(open.from, open.to);
+  }
+  const blankAt = number => number > doc.lines || !doc.line(number).text.trim();
+  // An empty line that is already there is used, unless the next words would then join the text below it.
+  if (close && last.number < doc.lines && blankAt(last.number + 1) && blankAt(last.number + 2)) {
+    dispatch(state.update({ selection: { anchor: last.to + 1 }, userEvent: "select", scrollIntoView: true }));
+    return true;
+  }
+  const changes = state.changes({ from, to: last.to, insert: insert + lineBreak + (blankAt(last.number + 1) ? "" : lineBreak) });
+  const end = from + state.toText(insert).length + 1;
+  // An undo step of its own, apart from the words typed next.
+  dispatch(state.update({ changes, selection: { anchor: end }, userEvent: "input", annotations: isolateHistory.of("full"), scrollIntoView: true }));
+  return true;
+}
+// Down on the last line of the file has nowhere to go, so in a code block it leaves the block.
+function leaveCodeDown(view) {
+  const { state } = view, { main } = state.selection;
+  if (!main.empty || state.doc.lineAt(main.head).number < state.doc.lines) return false;
+  // A long line can take several rows on screen; only the lowest one is the end.
+  if (view.moveToLineBoundary(main, true).head < state.doc.length) return false;
+  return leaveCode(view);
+}
+// So does a click in the empty space under a block that ends the file.
+function leaveCodeClick(event, view) {
+  const { state } = view, end = state.doc.length;
+  if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || state.readOnly) return false;
+  if (event.clientY <= view.documentTop + view.lineBlockAt(end).bottom) return false;
+  const atEnd = state.update({ selection: { anchor: end } }).state;
+  if (!leaveCode({ state: atEnd, dispatch: ({ changes, selection }) =>
+    view.dispatch({ changes, selection, userEvent: "input", annotations: isolateHistory.of("full"), scrollIntoView: true }) })) return false;
+  event.preventDefault();
+  view.focus();
+  return true;
+}
 // Changes the start of every selected line. next(lines) returns a function from line to new line.
 function changeLines(view, next) {
   const { state } = view, { from, to } = state.selection.main;
@@ -232,7 +290,7 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
     ...(markdown ? [wrapSelection] : []), search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
-      ...(markdown ? [{ key: "Enter", run: leaveList }] : []),
+      ...(markdown ? [{ key: "Enter", run: leaveList }, { key: "Mod-Enter", run: leaveCode }, { key: "ArrowDown", run: leaveCodeDown }] : []),
       ...(markdown ? [["Mod-b", "bold"], ["Mod-i", "italic"], ["Mod-k", "link"], ["Mod-e", "code"], ["Mod-Shift-x", "strike"],
         ["Mod-Alt-0", "text"], ["Mod-Alt-1", "heading1"], ["Mod-Alt-2", "heading2"], ["Mod-Alt-3", "heading3"],
         ["Mod-Shift-7", "numbered"], ["Mod-Shift-8", "list"], ["Mod-Shift-9", "task"]].map(([key, format]) =>
@@ -241,6 +299,7 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
     ])),
     attachedField,
     EditorView.domEventHandlers({
+      mousedown: (event, view) => markdown && leaveCodeClick(event, view),
       scroll() { notifyPosition(); notifySelection(); },
       // A plain click on an attached passage shows it in the list; the cursor still goes there.
       click(event, view) {

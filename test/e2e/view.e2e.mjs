@@ -544,6 +544,73 @@ e2e('Enter on an empty bullet leaves the list for good', async () => {
   await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64('- a\n  - b\n- c\n'))}`);
 });
 
+// Clicks in the empty space under the last line.
+async function pressBelow() {
+  const box = await page.eval(`(() => { const f = document.getElementById('view').getBoundingClientRect(), r = [...${V}.querySelectorAll('.cm-line')].at(-1).getBoundingClientRect();
+    return { x: f.left + r.left + 60, y: f.top + r.bottom + 60 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.call('Input.dispatchMouseEvent', { type, ...box, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+}
+const onDisk = text => waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text))}`);
+const cursorAt = async selector => { await press(selector); await waitFor(`${V}.activeElement?.classList.contains('cm-content')`); await delay(50); await key('End', 'End'); };
+
+e2e('a code block that ends the file can be left with the keys', async () => {
+  // As it is written: the fence is never closed, and Enter only makes more code.
+  await openFile('open.md', 'Start\n');
+  await cursorAt('.cm-line:last-child');
+  await type('```'); await key('Enter'); await type('Test'); await key('Enter'); await key('Enter');
+  await key('ArrowDown', 'ArrowDown'); await type('# After');
+  await onDisk('Start\n```\nTest\n\n```\n# After');
+  assert.ok(await page.eval(`!!${V}.querySelector('.edits-h1')`), 'the new line is Markdown again');
+  await key('z', 'KeyZ', MOD); await key('z', 'KeyZ', MOD);
+  await onDisk('Start\n```\nTest\n\n');
+  // Closed, with the fence as the last line: Down goes to the fence first, and then out.
+  await openFile('closed.md', '~~~~js\nlet a;\n~~~~');
+  await cursorAt('.cm-line:nth-child(2)');
+  await key('ArrowDown', 'ArrowDown'); await key('ArrowDown', 'ArrowDown'); await type('after');
+  await onDisk('~~~~js\nlet a;\n~~~~\nafter');
+  // In Edit too, with the same number of marks as the opening fence.
+  await openFile('edit.md', '````md\nTest');
+  await click('#mode-edit'); await cursorAt('.cm-line:nth-child(2)');
+  await key('ArrowDown', 'ArrowDown'); await type('after');
+  await onDisk('````md\nTest\n````\nafter');
+});
+
+e2e('a click under a code block that ends the file leaves it', async () => {
+  await openFile('open.md', '```\nTest\n');
+  await pressBelow(); await type('after');
+  await onDisk('```\nTest\n```\nafter');
+  await openFile('closed.md', '```\nTest\n```');
+  await pressBelow(); await type('after');
+  await onDisk('```\nTest\n```\nafter');
+  // Nothing is written when there is a line to go to, no code, or no permission to write.
+  for (const [text, options] of [['```\nTest\n```\n'], ['plain'], ['```\nTest', { canWrite: false }]]) {
+    await openFile('same.md', text, options);
+    await pressBelow(); await delay(100);
+    assert.equal(await page.eval(`${V}.getElementById('undo').disabled`), true, JSON.stringify(text));
+    assert.equal(await page.eval(`${V}.querySelectorAll('.cm-line').length`), text.split('\n').length);
+  }
+});
+
+e2e('the shortcut leaves a code block from any of its lines', async () => {
+  const leave = async (text, line, expected) => {
+    await openFile('leave-code.md', text);
+    await cursorAt(`.cm-line:nth-child(${line})`);
+    await key('Enter', 'Enter', MOD); await type('after');
+    await onDisk(expected);
+  };
+  await leave('```\none\ntwo\n```\n\nNext\n', 2, '```\none\ntwo\n```\nafter\n\nNext\n');
+  await leave('```\none\n```\nNext\n', 2, '```\none\n```\nafter\n\nNext\n');
+  await leave('```\none\n```\n', 2, '```\none\n```\nafter');
+  // In a quote and in a list the closing fence belongs to them, and the new line does not.
+  await leave('> ```\n> one', 2, '> ```\n> one\n> ```\nafter');
+  await leave('- ```\n  one', 2, '- ```\n  one\n  ```\nafter');
+  // A long line wraps: Down goes through its rows first.
+  await openFile('long.md', `\`\`\`\n${'word '.repeat(80)}`);
+  await press('.cm-line:nth-child(2)', { word: 'word' }); await delay(200);
+  await key('ArrowDown', 'ArrowDown'); await delay(100);
+  assert.equal(await page.eval(`${V}.querySelectorAll('.cm-line').length`), 2);
+});
+
 e2e('links open with the modifier key and #links jump to their heading', async () => {
   await openFile('links.md', `[go](#far-away) and [site](https://example.com/x)\n\n${filler(60)}## Far away\n`);
   await press('.edits-a[data-href^=https]'); await delay(100);
@@ -801,6 +868,7 @@ e2e('the ? button shows the shortcuts and leaves the page as it was', async () =
   const caps = Object.fromEntries(rows);
   assert.equal(caps['Strikethrough'], process.platform === 'darwin' ? '⇧ ⌘ X' : 'Ctrl Shift X');
   assert.equal(caps['Open a link in the Preview'], process.platform === 'darwin' ? '⌘ Click' : 'Ctrl Click');
+  assert.equal(caps['Leave a code block'], process.platform === 'darwin' ? '⌘ ⏎' : 'Ctrl Enter');
   // Keys do not reach the page behind it.
   await key('e', 'KeyE');
   assert.equal(await shown(), 'one two||three|'); assert.equal(await open(), true);
