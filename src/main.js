@@ -14,7 +14,7 @@ const SYNC_INTERVAL = 2000;
 const WRITE_METHOD = 'com.google.antigravity/resources/write';
 const RESOURCES_KEY = 'com.google.antigravity/resources';
 const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const keys = text => mac ? text : text.replace(/⌥⌘/g, 'Ctrl+Alt+').replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌥/g, 'Alt+');
+const keys = text => mac ? text : text.replace(/⌥⌘/g, 'Ctrl+Alt+').replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⏎/g, 'Enter');
 
 const $ = id => document.getElementById(id);
 const ui = {
@@ -624,7 +624,7 @@ const SHORTCUTS = [
   ['Selected text', [['Quote', ['⌥⌘L']], ['Comment', ['⌥⌘C']]]],
   ['Text style', [['Bold', ['⌘B'], 'md'], ['Italic', ['⌘I'], 'md'], ['Strikethrough', ['⇧⌘X'], 'md'], ['Code', ['⌘E'], 'md'], ['Link', ['⌘K'], 'md']]],
   ['Paragraph', [['Headings', ['⌥⌘1', 'to', '⌥⌘3'], 'md'], ['Plain text', ['⌥⌘0'], 'md'], ['Numbered list', ['⇧⌘7'], 'md'],
-    ['Bulleted list', ['⇧⌘8'], 'md'], ['Task list', ['⇧⌘9'], 'md']]],
+    ['Bulleted list', ['⇧⌘8'], 'md'], ['Task list', ['⇧⌘9'], 'md'], ['Leave a code block', ['⌘⏎'], 'md']]],
 ];
 // The keys of a shortcut, one by one: ⇧ ⌘ V, or Ctrl Shift V.
 const keyCaps = combo => combo === '⌘Click' ? [mac ? '⌘' : 'Ctrl', 'Click'] : /^[⌥⇧⌘]/.test(combo) ? (mac ? [...combo] : keys(combo).split('+')) : [combo];

@@ -32,6 +32,7 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 | ⌘B, ⌘I, ⇧⌘X, ⌘E, ⌘K | Bold, italic, strikethrough, code, link |
 | ⌥⌘1 to ⌥⌘3, ⌥⌘0 | Headings, plain text |
 | ⇧⌘7, ⇧⌘8, ⇧⌘9 | Numbered, bulleted, and task list |
+| ⌘⏎ | Leave a code block |
 | ⇧⌘O | Outline |
 | ⌥Z | Wrap lines on or off |
 | ⌥⌘L, ⌥⌘C | Quote, Comment on the selected text |
