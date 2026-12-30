@@ -639,10 +639,9 @@ e2e('a triple click in the editor quotes one line', async () => {
 e2e('formatting shortcuts and the shortcut list', async () => {
   await openFile('fmt.md', 'one\ntwo\n');
   await key('?', 'Slash', 8);
-  await waitFor(`!${V}.getElementById('shortcuts').hidden`);
-  assert.match(await page.eval(`${V}.getElementById('shortcuts').textContent`), /Strikethrough/);
+  await waitFor(`${V}.getElementById('shortcuts').open`);
   await key('Escape', 'Escape');
-  assert.equal(await page.eval(`${V}.getElementById('shortcuts').hidden`), true);
+  assert.equal(await page.eval(`${V}.getElementById('shortcuts').open`), false);
   await key('O', 'KeyO', MOD | 8);
   await waitFor(`!${V}.getElementById('outline').hidden`);
   await key('Escape', 'Escape');
@@ -661,4 +660,34 @@ e2e('formatting shortcuts and the shortcut list', async () => {
   await waitFor(`${V}.querySelector('.cm-line').textContent === '~~one~~'`);
   await key('x', 'KeyX', MOD | 8); await key('e', 'KeyE', MOD);
   await waitFor(`${V}.querySelector('.cm-line').textContent === '\`one\`'`);
+});
+
+e2e('the ? button shows the shortcuts and leaves the page as it was', async () => {
+  const open = () => page.eval(`${V}.getElementById('shortcuts').open`), mode = () => page.eval(`${V}.getElementById('edits').dataset.mode`);
+  await openFile('help.md', 'one two\n\nthree\n');
+  await click('#help');
+  assert.equal(await open(), true);
+  const rows = await page.eval(`[...${V}.querySelectorAll('#shortcuts dl > div')].map(r => [r.firstChild.textContent, [...r.querySelectorAll('kbd')].map(k => k.textContent).join(' ')])`);
+  const caps = Object.fromEntries(rows);
+  assert.equal(caps['Strikethrough'], process.platform === 'darwin' ? '⇧ ⌘ X' : 'Ctrl Shift X');
+  assert.equal(caps['Switch to Edit'], 'E');
+  // Keys do not reach the page behind it.
+  await key('e', 'KeyE');
+  assert.equal(await mode(), 'preview'); assert.equal(await open(), true);
+  await key('?', 'Slash', 8); assert.equal(await open(), false, '? closes it again');
+  await key('/', 'Slash', MOD | 1); assert.equal(await open(), true);
+  // A click beside the sheet closes it; one inside does not.
+  await click('#shortcuts h3'); assert.equal(await open(), true);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.call('Input.dispatchMouseEvent', { type, x: 5, y: 300, button: 'left', clickCount: 1 });
+  assert.equal(await open(), false);
+  // In the editor, the cursor and the selection are where they were.
+  await click('#mode-edit'); await click('.cm-line'); await key('Home', 'Home'); await key('End', 'End', 8);
+  await click('#help'); assert.equal(await open(), true);
+  await click('#shortcuts-close'); assert.equal(await open(), false);
+  await waitFor(`${V}.activeElement?.classList.contains('cm-content') && ${V}.getElementById('cursor').textContent === '7 selected'`);
+  await waitFor(`!${V}.getElementById('selection').hidden`);
+  await openFile('help.txt', 'plain\n');
+  await click('#help');
+  const plain = await page.eval(`${V}.getElementById('shortcuts-list').textContent`);
+  assert.match(plain, /Save now/); assert.doesNotMatch(plain, /Bold|Preview|Outline/);
 });

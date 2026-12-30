@@ -28,7 +28,7 @@ const ui = {
   modes: $('modes'), modePreview: $('mode-preview'), modeEdit: $('mode-edit'), preview: $('preview'),
   toolbar: $('toolbar'), format: $('format'), outline: $('outline'), outlineToggle: $('outline-toggle'),
   menu: $('view-menu'), viewToggle: $('view-toggle'), wrap: $('set-wrap'), numbers: $('set-numbers'), wide: $('set-wide'),
-  size: $('size-reset'), sizeUp: $('size-up'), sizeDown: $('size-down'), copyAll: $('copy-all'), showShortcuts: $('show-shortcuts'), shortcuts: $('shortcuts'), cursor: $('cursor'), stats: $('stats'),
+  size: $('size-reset'), sizeUp: $('size-up'), sizeDown: $('size-down'), copyAll: $('copy-all'), help: $('help'), shortcuts: $('shortcuts'), shortcutsList: $('shortcuts-list'), shortcutsClose: $('shortcuts-close'), cursor: $('cursor'), stats: $('stats'),
 };
 
 const state = {
@@ -177,7 +177,7 @@ function setMode(mode, target = null) {
   // Read the place before the view goes away.
   const top = target?.line ?? (!switched ? 1 : mode === 'edit' ? preview?.topLine() ?? 1 : editorTop = editor?.topLine() ?? 1);
   state.mode = mode; ticked = 0;
-  hideSelection(); closeComposer(false); closePopovers(); find?.hide();
+  hideSelection(); closeComposer(false); closePopovers(); ui.shortcuts.close(); find?.hide();
   if (mode === 'preview') renderPreview();
   else if (state.loaded) ensureEditor();
   render(); updateCursor();
@@ -652,28 +652,41 @@ function updateStats() {
 
 // ---- Outline and view options ------------------------------------------------------------------
 
-// What the keyboard shortcuts panel lists.
+// The shortcut sheet: [action, shortcuts, 'md' when it exists only for Markdown files]. A word such as
+// "to" between two shortcuts is shown as it is.
 const SHORTCUTS = [
-  ['Reading and editing', [['Edit at a word', 'Double-click'], ['Switch to Edit', 'E'], ['Preview or Edit', '⇧⌘V'], ['Outline', '⇧⌘O'],
-    ['Find', '⌘F'], ['Find and replace', '⌥⌘F'], ['Wrap lines', '⌥Z'], ['Save now', '⌘S'], ['Undo, redo', '⌘Z, ⇧⌘Z']]],
-  ['Selected text', [['Quote', 'Q or ⌥⌘L'], ['Comment', 'C or ⌥⌘M']]],
-  ['Markdown', [['Bold, italic', '⌘B, ⌘I'], ['Strikethrough', '⇧⌘X'], ['Code', '⌘E'], ['Link', '⌘K'], ['Heading 1, 2, 3', '⌥⌘1, ⌥⌘2, ⌥⌘3'],
-    ['Plain text', '⌥⌘0'], ['Numbered list', '⇧⌘7'], ['Bulleted list', '⇧⌘8'], ['Task list', '⇧⌘9']]],
+  ['View', [['Switch Preview and Edit', ['⇧⌘V'], 'md'], ['Outline', ['⇧⌘O'], 'md'], ['Wrap lines', ['⌥Z']], ['Keyboard shortcuts', ['⌥⌘/']]]],
+  ['In the Preview', [['Edit at a word', ['Double-click'], 'md'], ['Switch to Edit', ['E'], 'md'], ['Quote the selection', ['Q'], 'md'],
+    ['Comment on the selection', ['C'], 'md']]],
+  ['File', [['Find', ['⌘F']], ['Find and replace', ['⌥⌘F']], ['Undo', ['⌘Z']], ['Redo', ['⇧⌘Z']], ['Save now', ['⌘S']]]],
+  ['Selected text', [['Quote', ['⌥⌘L']], ['Comment', ['⌥⌘M']]]],
+  ['Text style', [['Bold', ['⌘B'], 'md'], ['Italic', ['⌘I'], 'md'], ['Strikethrough', ['⇧⌘X'], 'md'], ['Code', ['⌘E'], 'md'], ['Link', ['⌘K'], 'md']]],
+  ['Paragraph', [['Headings', ['⌥⌘1', 'to', '⌥⌘3'], 'md'], ['Plain text', ['⌥⌘0'], 'md'], ['Numbered list', ['⇧⌘7'], 'md'],
+    ['Bulleted list', ['⇧⌘8'], 'md'], ['Task list', ['⇧⌘9'], 'md']]],
 ];
+// The keys of a shortcut, one by one: ⇧ ⌘ V, or Ctrl Shift V.
+const keyCaps = combo => /^[⌥⇧⌘]/.test(combo) ? (mac ? [...combo] : keys(combo).split('+')) : [combo];
 function fillShortcuts() {
-  const make = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
-  ui.shortcuts.replaceChildren(...SHORTCUTS.filter(([title]) => state.markdown || title !== 'Markdown').flatMap(([title, rows]) => {
-    const list = document.createElement('dl');
-    // Single keys and the Preview exist only for Markdown files.
-    for (const [label, combo] of rows) {
-      if (!state.markdown && ['Edit at a word', 'Switch to Edit', 'Preview or Edit', 'Outline'].includes(label)) continue;
-      list.append(make('dt', label), make('dd', keys(state.markdown ? combo : combo.replace(/^[A-Z] or /, ''))));
-    }
-    return [make('h2', title), list];
-  }), ...(state.markdown ? [make('p', 'E, Q, and C work in the Preview.')] : []));
+  const make = (tag, content, className = '') => {
+    const el = Object.assign(document.createElement(tag), { className });
+    el.append(...[content].flat()); return el;
+  };
+  ui.shortcutsList.replaceChildren(...SHORTCUTS.flatMap(([title, all]) => {
+    const rows = all.filter(([, , only]) => !only || state.markdown);
+    return rows.length ? [make('section', [make('h3', title), make('dl', rows.map(([label, combos]) => make('div', [make('dt', label),
+      make('dd', combos.map(combo => combo === 'to' ? combo : make('span', keyCaps(combo).map(cap => make('kbd', cap)), 'edits-keys')))])))])] : [];
+  }));
+}
+// A modal dialog: the page behind it rests, and closing gives the focus back to where it was.
+function toggleShortcuts() {
+  if (ui.shortcuts.open) return ui.shortcuts.close();
+  if (!state.loaded) return;
+  closePopovers(); hideSelection(); fillShortcuts();
+  ui.shortcuts.showModal();
+  ui.shortcutsList.scrollTop = 0;
 }
 
-const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle], [ui.shortcuts, ui.viewToggle]];
+const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle]];
 function closePopovers() {
   for (const [el, button] of popovers) if (!el.hidden) { el.hidden = true; button.setAttribute('aria-expanded', 'false'); }
 }
@@ -682,10 +695,9 @@ function togglePopover(el, button) {
   closePopovers(); hideSelection();
   if (!open) return;
   if (el === ui.outline) fillOutline();
-  if (el === ui.shortcuts) fillShortcuts();
   el.hidden = false; button.setAttribute('aria-expanded', 'true');
   const current = el.querySelector('[aria-current="true"]') ?? el.querySelector('button:not([hidden])');
-  current?.scrollIntoView({ block: 'nearest' }); (current ?? el).focus({ preventScroll: true });
+  current?.scrollIntoView({ block: 'nearest' }); current?.focus({ preventScroll: true });
 }
 function fillOutline() {
   const headings = outlineOf(currentText()), lowest = Math.min(...headings.map(heading => heading.level));
@@ -785,8 +797,8 @@ async function copy(text, button) {
 for (const [el, label] of [[ui.undo, 'Undo (⌘Z)'], [ui.redo, 'Redo (⇧⌘Z)'], [ui.find, 'Find (⌘F) · Replace (⌥⌘F)'],
   [ui.comment, 'Comment on the selection'], [ui.quote, 'Quote the selection in your next message']]) el.title = keys(label);
 for (const el of ui.root.querySelectorAll('[data-keys]')) el.textContent = keys(el.dataset.keys);
-for (const el of ui.format.querySelectorAll('button')) el.title = keys(el.title);
-for (const el of [ui.popup, ui.undo, ui.redo, ui.format])
+for (const el of [...ui.format.querySelectorAll('button'), ui.help]) el.title = keys(el.title);
+for (const el of [ui.popup, ui.undo, ui.redo, ui.format, ui.help])
   for (const type of ['mousedown', 'pointerdown']) el.addEventListener(type, event => event.preventDefault(), { capture: true });
 ui.undo.addEventListener('click', () => editor?.undo());
 ui.redo.addEventListener('click', () => editor?.redo());
@@ -803,7 +815,7 @@ function openFind() {
 }
 ui.format.addEventListener('click', event => { const button = event.target.closest('[data-format]'); if (button) editor?.format(button.dataset.format); });
 for (const [el, button] of popovers) {
-  if (el !== ui.shortcuts) button.addEventListener('click', () => ui.shortcuts.hidden || el !== ui.menu ? togglePopover(el, button) : closePopovers());
+  button.addEventListener('click', () => togglePopover(el, button));
   el.addEventListener('keydown', event => {
     const items = [...el.querySelectorAll('button:not([hidden], :disabled)')], at = items.indexOf(document.activeElement);
     if (event.key === 'Escape') { closePopovers(); button.focus(); }
@@ -817,7 +829,10 @@ for (const [key, el] of [['wrap', ui.wrap], ['numbers', ui.numbers], ['wide', ui
 ui.sizeUp.addEventListener('click', () => changeSetting('size', Math.min(8, settings.size + 1)));
 ui.sizeDown.addEventListener('click', () => changeSetting('size', Math.max(-3, settings.size - 1)));
 ui.size.addEventListener('click', () => changeSetting('size', 0));
-ui.showShortcuts.addEventListener('click', () => togglePopover(ui.shortcuts, ui.viewToggle));
+ui.help.addEventListener('click', toggleShortcuts);
+ui.shortcutsClose.addEventListener('click', () => ui.shortcuts.close());
+ui.shortcuts.addEventListener('click', event => { if (event.target === ui.shortcuts) ui.shortcuts.close(); }); // The backdrop.
+ui.shortcuts.addEventListener('close', () => selectionMoved());
 ui.copyAll.addEventListener('click', () => { closePopovers(); copy(currentText()); });
 // Selecting with the pointer: wait for the release before showing the pill.
 window.addEventListener('pointerdown', event => {
@@ -876,7 +891,7 @@ window.addEventListener('keydown', event => {
   }
   if (mod && !event.altKey && !event.shiftKey && key === 'a') { event.preventDefault(); document.getSelection().selectAllChildren(ui.preview); return; }
   if (mod || event.altKey) return;
-  if (key === '?' && state.loaded) { event.preventDefault(); togglePopover(ui.shortcuts, ui.viewToggle); return; }
+  if (key === '?' && state.loaded) { event.preventDefault(); toggleShortcuts(); return; }
   if (key === 'e' && state.loaded) { event.preventDefault(); setMode('edit'); return; }
   if ((key !== 'c' && key !== 'q') || !previewRange()) return;
   event.preventDefault();
@@ -904,6 +919,14 @@ ui.composerInput.addEventListener('keydown', event => {
   else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitComment(); }
 });
 window.addEventListener('keydown', event => {
+  // Nothing behind the shortcut sheet reacts while it is open.
+  if (ui.shortcuts.open) {
+    const mod = event.metaKey || event.ctrlKey, toggle = event.key === '?' || (mod && event.altKey && event.code === 'Slash');
+    if (toggle || event.key === 'Escape' || (mod && ['f', 's'].includes(event.key.toLowerCase()))) event.preventDefault();
+    if (toggle || event.key === 'Escape') ui.shortcuts.close();
+    event.stopImmediatePropagation();
+    return;
+  }
   // The comment box keeps its keys, and AltGr (Ctrl+Alt on Windows) types characters.
   if (!ui.composer.hidden || event.getModifierState('AltGraph')) return;
   if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyZ') {
@@ -924,7 +947,7 @@ window.addEventListener('keydown', event => {
   if (!action) return;
   if ((action === 'quote' || action === 'comment') && !(state.mode === 'preview' ? previewRange() : editor?.hasFocus && editor.hasSelection)) return;
   event.preventDefault(); event.stopImmediatePropagation();
-  if (action === 'shortcuts') { if (state.loaded) togglePopover(ui.shortcuts, ui.viewToggle); return; }
+  if (action === 'shortcuts') return toggleShortcuts();
   if (action === 'find' && state.mode === 'preview') { if (state.loaded) openFind(); return; }
   if (action === 'replace' && state.mode === 'preview') setMode('edit');
   if (action === 'find' || action === 'replace') editor?.openSearch({ replace: action === 'replace' });

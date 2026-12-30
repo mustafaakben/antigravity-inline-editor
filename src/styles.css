@@ -152,11 +152,6 @@ button:focus-visible, textarea:focus-visible, .edits-task:focus-visible { outlin
 .edits-outline > button[data-depth="0"] { color: var(--foreground); font-weight: var(--font-weight-medium, 500); }
 .edits-outline > button[aria-current="true"] { background: var(--secondary); color: var(--foreground); }
 .edits-outline > p { margin: 0; padding: 6px 8px; color: var(--muted-foreground); }
-.edits-shortcuts { right: 8px; width: min(320px, calc(100% - 16px)); padding: 6px 14px 12px; outline: none; }
-.edits-shortcuts h2 { margin: 10px 0 4px; font-size: 12px; font-weight: var(--font-weight-medium, 500); color: var(--muted-foreground); }
-.edits-shortcuts dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; line-height: 20px; }
-.edits-shortcuts dd { margin: 0; text-align: end; color: var(--muted-foreground); white-space: nowrap; }
-.edits-shortcuts p { margin: 10px 0 0; color: var(--muted-foreground); }
 ::highlight(edits-comment) { background-color: color-mix(in srgb, var(--link) 28%, transparent); }
 .edits-menu { right: 8px; width: 232px; }
 .edits-menu svg, .edits-menu i { width: 14px; flex-shrink: 0; }
@@ -169,6 +164,27 @@ button:focus-visible, textarea:focus-visible, .edits-task:focus-visible { outlin
 .edits-size:hover { background: var(--secondary); }
 @keyframes edits-in { from { opacity: 0; transform: translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Keyboard shortcuts: a sheet over the page, with one keycap per key. */
+.edits-shortcuts { width: min(680px, calc(100% - 24px)); max-height: calc(100% - 32px); padding: 0; overflow: hidden; color: var(--foreground);
+  border: 1px solid var(--card-border); border-radius: 16px; background: var(--surface); box-shadow: var(--glass-shadow); }
+.edits-shortcuts[open] { display: flex; flex-direction: column; animation: edits-sheet 140ms cubic-bezier(.2, .8, .3, 1); }
+.edits-shortcuts::backdrop { background: rgb(10 10 12 / .22); animation: edits-fade 140ms ease-out; }
+[data-theme="dark"] .edits-shortcuts::backdrop { background: rgb(0 0 0 / .55); }
+.edits-shortcuts header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; padding: 12px 12px 10px 20px; }
+.edits-shortcuts h2 { margin: 0; font-size: 15px; line-height: 24px; font-weight: var(--font-weight-semibold, 600); }
+.edits-shortcuts-list { overflow: auto; padding: 0 20px 20px; outline: none; columns: 2 260px; column-gap: 40px; font-size: 13px; }
+.edits-shortcuts section { break-inside: avoid; padding-bottom: 16px; }
+.edits-shortcuts h3 { margin: 0; padding-bottom: 5px; font-size: 12px; line-height: 18px; font-weight: var(--font-weight-medium, 500); color: var(--muted-foreground); }
+.edits-shortcuts dl { margin: 0; }
+.edits-shortcuts dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; border-top: 1px solid var(--border); }
+.edits-shortcuts dd { display: flex; align-items: center; gap: 6px; margin: 0; flex-shrink: 0; color: var(--placeholder); font-size: 12px; }
+.edits-keys { display: inline-flex; gap: 3px; }
+.edits-keys kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px;
+  font: inherit; font-size: 12px; line-height: 1; color: var(--secondary-foreground); background: light-dark(#fff, rgb(255 255 255 / .07));
+  border: 1px solid light-dark(rgb(10 10 12 / .13), rgb(255 255 255 / .12)); box-shadow: 0 1px 0 light-dark(rgb(10 10 12 / .1), rgb(0 0 0 / .5)); }
+@keyframes edits-sheet { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes edits-fade { from { opacity: 0; } }
 
 /* Selection pill, after the native one (agy-selection-pill surface-glass rounded-full text-sm). */
 .edits-selection { position: absolute; z-index: 30; width: max-content; animation: edits-in 90ms ease-out; }

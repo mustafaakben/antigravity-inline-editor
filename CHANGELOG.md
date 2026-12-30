@@ -25,7 +25,7 @@ Writing Markdown:
 - Typing `*`, `_`, `` ` ``, or `~` over a selection wraps it.
 
 Shortcuts:
-- **A list of every shortcut**, under **View options → Keyboard shortcuts**, with ⌥⌘/, or with **?** in the Preview.
+- **A sheet with every shortcut.** Open it with the **?** button in the toolbar, with ⌥⌘/, or by pressing **?** in the Preview. It shows the keys for your system and only what applies to the open file.
 - ⌥⌘L quotes and ⌥⌘M comments, in both modes. ⇧⌘O opens the outline, and ⌘A in the Preview selects the whole document.
 
 View options, remembered for every file:

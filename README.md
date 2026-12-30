@@ -36,7 +36,7 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 | ⌥⌘L, ⌥⌘M | Quote, Comment on the selected text (also Q and C in Preview) |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘S | Save now |
-| ⌥⌘/ or ? (in Preview) | Show all shortcuts |
+| ⌥⌘/ or ? (in Preview) | Show all shortcuts (also the **?** button) |
 
 Shortcuts are shown with macOS symbols; on Windows and Linux use Ctrl for ⌘ and Alt for ⌥.
 
