@@ -88,14 +88,15 @@ async function click(selector) {
 
 // What a reader sees: each line of the page as displayed, with hidden marks left out.
 const shown = () => page.eval(`[...${V}.querySelectorAll('.cm-content > *')].map(l => l.textContent.replace(/[\u200b\ufeff]/g, '')).join('|')`);
-// Selects a piece of the text by dragging over it.
+// Selects a piece of the text by dragging over it. It lets go at the very end: a period is only
+// about 3 px wide in Segoe UI, so stopping 1 px early leaves it out on Windows.
 async function drag(word) {
   const box = await page.eval(`(() => { const f = document.getElementById('view').getBoundingClientRect(), doc = ${V}, w = doc.createTreeWalker(doc.querySelector('.cm-content'), 4);
     while (w.nextNode()) { const at = w.currentNode.data.indexOf(${JSON.stringify(word)}); if (at < 0) continue;
       const r = doc.createRange(); r.setStart(w.currentNode, at); r.setEnd(w.currentNode, at + ${word.length}); const b = r.getBoundingClientRect();
       return { left: f.left + b.left, right: f.left + b.right, y: f.top + b.top + b.height / 2 }; } })()`);
   const mouse = (type, x, buttons) => page.call('Input.dispatchMouseEvent', { type, x, y: box.y, button: 'left', buttons, clickCount: 1 });
-  await mouse('mousePressed', box.left + 1, 1); await mouse('mouseMoved', (box.left + box.right) / 2, 1); await mouse('mouseMoved', box.right - 1, 1); await mouse('mouseReleased', box.right - 1, 0);
+  await mouse('mousePressed', box.left + 1, 1); await mouse('mouseMoved', (box.left + box.right) / 2, 1); await mouse('mouseMoved', box.right, 1); await mouse('mouseReleased', box.right, 0);
   await delay(50);
 }
 const type = text => page.call('Input.insertText', { text });
