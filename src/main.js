@@ -4,7 +4,7 @@
 // the user's next message as model context.
 import { createHost, applyTheme, applyStyleVariables, applyFontCss } from './host.js';
 import { decode, encode, fingerprint, changedRange, applyChange, isMarkdown, formatQuote, formatComment, contextBlocks, attachmentLabel,
-  outlineOf, slugOf, countWords, syncDelay } from './text.js';
+  outlineOf, slugOf, countWords, syncDelay, clip } from './text.js';
 import { DEBUG, debug, debugSink } from './debug.js';
 
 const VERSION = '0.7.0';
@@ -20,7 +20,7 @@ const $ = id => document.getElementById(id);
 const ui = {
   root: $('edits'), status: $('status'), conflict: $('conflict'), locked: $('locked'), useDisk: $('use-disk'), keepMine: $('keep-mine'),
   undo: $('undo'), redo: $('redo'), find: $('find'), code: $('code'), footer: $('footer'), hint: $('hint'),
-  attached: $('attached'), attachedLabel: $('attached-label'), clearAttached: $('clear-attached'),
+  attached: $('attached'), attachedLabel: $('attached-label'), attachedToggle: $('attached-toggle'), attachments: $('attachments'), clearAttached: $('clear-attached'),
   popup: $('selection'), comment: $('comment'), quote: $('quote'),
   composer: $('composer'), composerInput: $('composer-input'), cancel: $('composer-cancel'), submit: $('composer-submit'),
   restored: $('restored'), discardRestored: $('discard-restored'), saveRestored: $('save-restored'),
@@ -69,6 +69,7 @@ function ensureEditor() {
     },
     onPosition() { if (dirty()) scheduleDraft(); },
     onSelection() { selectionMoved(); },
+    onAttached(id) { openAttachments(id); },
     onOpen: openLink, onCopy: copy,
     onSave() { save(); },
     onSearch(open) { ui.find.setAttribute('aria-pressed', String(open)); },
@@ -139,7 +140,8 @@ function render() {
   updateHistory();
   const count = state.attachments.length, attached = count > 0 && !state.attachmentsStale;
   set(ui.attached, 'hidden', !attached);
-  set(ui.attachedLabel, 'textContent', count === 1 ? '1 item attached to your next message' : `${count} items attached to your next message`);
+  set(ui.attachedLabel, 'textContent', attachedSummary());
+  if (!attached && !ui.attachments.hidden) closePopovers();
   set(ui.footer, 'data-error', String(!!state.notice?.error));
   set(ui.hint, 'textContent', state.notice?.text ?? '');
   set(ui.footer, 'hidden', !state.loaded);
@@ -392,35 +394,133 @@ async function syncLoop() {
 
 // ---- Quote and Comment -------------------------------------------------------------------------
 
-async function attach(kind, sel, text) {
-  if (state.attachmentsStale) { state.attachments = []; state.attachmentsStale = false; }
-  state.attachments.push({ label: attachmentLabel({ kind, name: state.file.name, sel }), text });
+// Each quote or comment waiting for the next message: { id, kind, name, sel, comment, unsaved }.
+// Antigravity shows them as one chip in the chat box; the list in the footer shows them one by one.
+let attachmentIds = 0;
+const attachmentText = item => item.kind === 'comment' ? formatComment(item) : formatQuote(item);
+const sendAttachments = list => host.request('ui/update-model-context', { content: contextBlocks(list.map(item =>
+  ({ label: attachmentLabel(item), text: attachmentText(item) }))) });
+// Passages are tinted in the text and followed there, so the list can lead back to them.
+function markAttachments() {
+  if (!editor) return;
+  const live = state.attachmentsStale ? [] : state.attachments.filter(item => item.name === state.file?.name);
+  editor.setAttached(live.flatMap(item => {
+    const range = editor.attachedRange(item.id) ?? (item.marked ? null : item.sel); // Once marked, only the followed place counts.
+    item.marked = true;
+    return range ? [{ id: item.id, from: range.from, to: range.to }] : [];
+  }));
+}
+// "2 Comments", "1 Quote", or "3 items" when both kinds wait.
+function attachedSummary() {
+  const count = state.attachments.length, comments = state.attachments.filter(item => item.kind === 'comment').length;
+  const word = comments === count ? 'Comment' : comments ? 'item' : 'Quote';
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+// Replaces the list with `next`. Antigravity has to take it first; otherwise nothing changes.
+async function changeAttachments(next, failure) {
   try {
-    debug('attach.request', { count: state.attachments.length, caps: host.capabilities });
-    const result = await host.request('ui/update-model-context', { content: contextBlocks(state.attachments) });
-    debug('attach.result', result);
-    render();
-    return true;
+    debug('attach.request', { count: next.length, caps: host.capabilities });
+    debug('attach.result', await sendAttachments(next));
   } catch (error) {
     debug('attach.error', { message: error?.message, code: error?.code, data: error?.data });
-    state.attachments.pop();
-    notice('Antigravity did not accept the attachment.', true);
+    notice(failure, true);
     return false;
   }
+  state.attachments = next; state.attachmentsStale = false;
+  markAttachments(); render();
+  if (!ui.attachments.hidden) fillAttachments();
+  return true;
 }
+
+function attach(kind, sel, comment = '') {
+  const item = { id: ++attachmentIds, kind, name: state.file.name, sel, comment, unsaved: dirty() };
+  return changeAttachments([...(state.attachmentsStale ? [] : state.attachments), item], 'Antigravity did not accept the attachment.');
+}
+const removeAttachment = id => changeAttachments(state.attachments.filter(item => item.id !== id), 'Antigravity did not take the change.');
+const editAttachment = (id, comment) => changeAttachments(state.attachments.map(item => item.id === id ? { ...item, comment } : item), 'Antigravity did not take the change.');
 
 async function clearAttachments() {
   state.attachments = [];
   try { await host.request('ui/update-model-context', { content: [] }); } catch { /* nothing attached */ }
-  render();
+  closePopovers(); markAttachments(); render();
   editor?.focus();
+}
+
+// The list behind the chip in the footer: every item with its lines, and what can be done with it.
+const ICONS = {
+  edit: '<svg width="15" height="15" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.500 26t5.500 30q0 16-5.500 30.500T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z"/></svg>',
+  remove: '<svg width="15" height="15" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M280-120q-33 0-56.500-23.500T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.500 56.500T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></svg>',
+  file: '<svg width="16" height="16" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M320-240h320v-80H320v80Zm0-160h320v-80H320v80ZM240-80q-33 0-56.500-23.500T160-160v-640q0-33 23.500-56.500T240-880h320l240 240v480q0 33-23.500 56.500T720-80H240Zm280-520v-200H240v640h480v-440H520ZM240-800v200-200 640-640Z"/></svg>',
+};
+const make = (tag, className, text) => Object.assign(document.createElement(tag), { className, ...(text === undefined ? {} : { textContent: text }) });
+const lineLabel = sel => sel.startLine === sel.endLine ? `L${sel.startLine}` : `L${sel.startLine}–${sel.endLine}`;
+let editingAttachment = 0;
+function fillAttachments(focusId) {
+  const items = state.attachments, names = [...new Set(items.map(item => item.name))];
+  const header = make('header', 'edits-attachments-head');
+  header.innerHTML = ICONS.file;
+  header.append(make('span', 'edits-attachments-name', names.length === 1 ? names[0] : `${names.length} files`), make('span', 'edits-attachments-count', String(items.length)));
+  const cards = items.map(item => {
+    const card = make('article', 'edits-attachment'), top = make('div', 'edits-attachment-top'), here = item.name === state.file?.name;
+    card.dataset.id = item.id; card.dataset.kind = item.kind;
+    const go = make('button', 'edits-attachment-lines', `${names.length > 1 ? `${item.name} · ` : ''}${lineLabel(item.sel)}`);
+    go.type = 'button'; go.title = here ? 'Show in the file' : ''; go.disabled = !here;
+    go.addEventListener('click', () => { const range = editor?.attachedRange(item.id); if (range) { closePopovers(); editor.reveal(range); } else notice('That text is no longer in the file.'); });
+    const actions = make('span', 'edits-attachment-actions');
+    for (const [name, label, run] of [
+      ['edit', item.kind === 'comment' ? 'Edit comment' : 'Add a comment', () => { editingAttachment = item.id; fillAttachments(item.id); }],
+      ['remove', 'Remove', () => removeAttachment(item.id)]]) {
+      const button = make('button', 'edits-icon'); button.type = 'button'; button.title = label; button.setAttribute('aria-label', label);
+      button.dataset.action = name; button.innerHTML = ICONS[name]; button.addEventListener('click', run); actions.append(button);
+    }
+    top.append(go, make('span', 'edits-attachment-kind', item.kind === 'comment' ? 'Comment' : 'Quote'), actions);
+    card.append(top);
+    if (editingAttachment === item.id) {
+      const input = make('textarea', 'edits-attachment-input'), row = make('div', 'edits-composer-actions');
+      input.value = item.comment; input.rows = 1; input.placeholder = 'Leave a comment'; input.setAttribute('aria-label', 'Comment');
+      const cancel = make('button', 'edits-text-button', 'Cancel'), save = make('button', 'edits-pill-button', 'Save');
+      cancel.type = save.type = 'button';
+      const size = () => { input.style.height = 'auto'; input.style.height = `${Math.min(200, input.scrollHeight)}px`; save.disabled = !input.value.trim(); };
+      const done = () => { editingAttachment = 0; fillAttachments(item.id); };
+      const submit = async () => {
+        const comment = input.value.trim();
+        if (!comment || save.disabled) return;
+        save.disabled = true; editingAttachment = 0;
+        // A quote that gets a note becomes a comment.
+        if (!await changeAttachments(state.attachments.map(other => other.id === item.id ? { ...other, kind: 'comment', comment } : other), 'Antigravity did not take the change.')) { editingAttachment = item.id; save.disabled = false; }
+      };
+      input.addEventListener('input', size);
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); event.stopPropagation(); submit(); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); done(); }
+        else if (event.key.startsWith('Arrow')) event.stopPropagation();
+      });
+      cancel.addEventListener('click', done); save.addEventListener('click', submit);
+      row.append(cancel, save); card.append(input, row);
+      requestAnimationFrame(() => { size(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+    } else {
+      if (item.comment) card.append(make('p', 'edits-attachment-note', item.comment));
+      card.append(make('p', 'edits-attachment-quote', clip(item.sel.text.replace(/\s+/g, ' ').trim(), 140)));
+    }
+    return card;
+  });
+  ui.attachments.replaceChildren(header, ...cards);
+  const target = focusId && ui.attachments.querySelector(`[data-id="${focusId}"]`);
+  if (target) { target.scrollIntoView({ block: 'nearest' }); if (editingAttachment !== focusId) target.querySelector('.edits-attachment-lines:not(:disabled), [data-action]')?.focus({ preventScroll: true }); }
+}
+function openAttachments(id) {
+  if (!state.attachments.length || state.attachmentsStale) return;
+  if (ui.attachments.hidden) togglePopover(ui.attachments, ui.attachedToggle);
+  fillAttachments(id);
+  const card = id && ui.attachments.querySelector(`[data-id="${id}"]`);
+  if (card) { card.dataset.flash = 'true'; setTimeout(() => delete card.dataset.flash, 900); }
 }
 
 async function quote() {
   const sel = editor?.selection();
   if (!sel || !state.canAttach) return;
   hideSelection();
-  if (await attach('quote', sel, formatQuote({ name: state.file.name, sel, unsaved: dirty() })))
+  if (await attach('quote', sel))
     notice('Quote attached to your next message.');
 }
 
@@ -449,7 +549,7 @@ async function submitComment() {
   if (!sel || !comment || ui.submit.disabled) return;
   // The box stays open until the comment is attached, so a failure never loses the note.
   ui.submit.disabled = true;
-  const attached = await attach('comment', sel, formatComment({ name: state.file.name, sel, comment, unsaved: dirty() }));
+  const attached = await attach('comment', sel, comment);
   ui.submit.disabled = false;
   if (!attached || state.pendingComment !== sel) return;
   closeComposer();
@@ -548,7 +648,7 @@ function toggleShortcuts() {
   ui.shortcutsList.scrollTop = 0;
 }
 
-const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle]];
+const popovers = [[ui.outline, ui.outlineToggle], [ui.menu, ui.viewToggle], [ui.attachments, ui.attachedToggle]];
 function closePopovers() {
   for (const [el, button] of popovers) if (!el.hidden) { el.hidden = true; button.setAttribute('aria-expanded', 'false'); }
 }
@@ -557,6 +657,7 @@ function togglePopover(el, button) {
   closePopovers(); hideSelection();
   if (!open) return;
   if (el === ui.outline) fillOutline();
+  if (el === ui.attachments) { editingAttachment = 0; fillAttachments(); }
   el.hidden = false; button.setAttribute('aria-expanded', 'true');
   const current = el.querySelector('[aria-current="true"]') ?? el.querySelector('button:not([hidden])');
   current?.scrollIntoView({ block: 'nearest' }); current?.focus({ preventScroll: true });
@@ -667,7 +768,7 @@ ui.shortcuts.addEventListener('close', () => selectionMoved());
 ui.copyAll.addEventListener('click', () => { closePopovers(); copy(currentText()); });
 // Selecting with the pointer: wait for the release before showing the pill.
 window.addEventListener('pointerdown', event => {
-  if (!event.target.closest?.('.edits-popover, #outline-toggle, #view-toggle')) closePopovers();
+  if (!event.target.closest?.('.edits-popover, #outline-toggle, #view-toggle, #attached-toggle')) closePopovers();
   if (event.button === 0 && event.target.closest?.('.cm-scroller')) { pointerDown = true; hideSelection(); }
 }, { capture: true });
 const released = () => { if (pointerDown) { pointerDown = false; selectionMoved(20); } };
@@ -765,7 +866,7 @@ syncTimer = setTimeout(syncLoop, SYNC_INTERVAL);
 window.addEventListener('blur', () => {
   if (!state.attachments.length || !ui.composer.hidden) return;
   state.attachmentsStale = true;
-  render();
+  markAttachments(); render();
 });
 
 // ---- Host connection ---------------------------------------------------------------------------

@@ -57,13 +57,14 @@
     <span id="status" class="edits-status" role="status" aria-live="polite"></span>
     <span id="hint" class="edits-hint" aria-live="polite"></span>
     <span id="attached" class="edits-attached" hidden>
-      <span id="attached-label"></span>
+      <button id="attached-toggle" type="button" class="edits-chip" aria-expanded="false" aria-controls="attachments" title="See, change or remove what is attached"><svg width="14" height="14" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M80-80v-720q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H240L80-80Zm126-240h594v-480H160v525l46-45Zm-46 0v-480 480Z"/></svg><span id="attached-label"></span></button>
       <button id="clear-attached" type="button" class="edits-link">Clear</button>
     </span>
     <span id="cursor" class="edits-stat"></span>
     <span id="stats" class="edits-stat"></span>
   </footer>
   <nav id="outline" class="edits-popover edits-outline" aria-label="Outline" hidden></nav>
+  <section id="attachments" class="edits-popover edits-attachments" aria-label="Attached to your next message" hidden></section>
   <div id="view-menu" class="edits-popover edits-menu" role="menu" aria-label="View options" hidden>
       <button id="set-wrap" type="button" role="menuitemcheckbox" aria-checked="false"><svg width="14" height="14" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg><span>Wrap lines</span><kbd data-keys="⌥Z"></kbd></button>
       <button id="set-numbers" type="button" role="menuitemcheckbox" aria-checked="false"><svg width="14" height="14" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg><span>Line numbers</span></button>

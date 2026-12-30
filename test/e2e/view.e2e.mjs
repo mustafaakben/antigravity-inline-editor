@@ -272,6 +272,57 @@ e2e('Comment attaches the selection and the note', async () => {
   await waitFor('host.context.content.length === 0');
 });
 
+e2e('every attached item can be seen, changed and removed on its own', async () => {
+  await openFile('notes.txt', 'alpha\nbeta\ngamma\n');
+  const comment = async (line, note) => {
+    await click(`.cm-line:nth-child(${line})`);
+    await key('Home', 'Home');
+    await key('End', 'End', 8);
+    await waitFor(`!${V}.getElementById('selection').hidden`);
+    await click('#comment');
+    await waitFor(`!${V}.getElementById('composer').hidden`);
+    await type(note);
+    await click('#composer-submit');
+    await waitFor(`host.context?.content[0]?.text.includes(${JSON.stringify(`<note>${note}</note>`)})`);
+  };
+  await comment(1, 'First note');
+  await comment(2, 'Secnd note');
+  assert.equal(await page.eval(`${V}.getElementById('attached-label').textContent`), '2 Comments');
+  assert.equal(await page.eval(`${V}.querySelectorAll('.edits-attached-text').length`), 2);
+  // The list shows each item with its line and its note.
+  await click('#attached-toggle');
+  await waitFor(`!${V}.getElementById('attachments').hidden`);
+  assert.deepEqual(await page.eval(`[...${V}.querySelectorAll('.edits-attachment')].map(card => card.querySelector('.edits-attachment-lines').textContent + ' ' + card.querySelector('.edits-attachment-note').textContent)`),
+    ['L1 First note', 'L2 Secnd note']);
+  assert.equal(await page.eval(`${V}.querySelector('.edits-attachments-count').textContent`), '2');
+  // Fix the second note.
+  await click('.edits-attachment:nth-of-type(2) [data-action="edit"]');
+  await waitFor(`${V}.activeElement?.className === 'edits-attachment-input'`);
+  await key('a', 'KeyA', MOD, ['selectAll']);
+  await type('Second note');
+  await key('Enter', 'Enter');
+  await waitFor('host.context.content[0].text.includes("<note>Second note</note>")');
+  const text = await page.eval('host.context.content[0].text');
+  assert.doesNotMatch(text, /Secnd/);
+  assert.match(text, /<note>First note<\/note>/);
+  // Remove the first one; the other stays, in the message and in the text.
+  await click('.edits-attachment:nth-of-type(1) [data-action="remove"]');
+  await waitFor('!host.context.content[0].text.includes("First note")');
+  assert.match(await page.eval('host.context.content[0].text'), /<comment file="notes.txt" lines="2">/);
+  assert.equal(await page.eval(`${V}.getElementById('attached-label').textContent`), '1 Comment');
+  assert.equal(await page.eval(`${V}.querySelector('.edits-attached-text').textContent`), 'beta');
+  // The line number leads back to the text.
+  await click('.edits-attachment-lines');
+  await waitFor(`${V}.getSelection().toString() === 'beta'`);
+  // Removing the last one empties the message and closes the list.
+  await click('#attached-toggle');
+  await waitFor(`!${V}.getElementById('attachments').hidden`);
+  await click('.edits-attachment [data-action="remove"]');
+  await waitFor('host.context.content.length === 0');
+  await waitFor(`${V}.getElementById('attachments').hidden && ${V}.getElementById('attached').hidden`);
+  assert.equal(await page.eval(`${V}.querySelectorAll('.edits-attached-text').length`), 0);
+});
+
 e2e('Quote and Comment work on a selection in the Markdown preview', async () => {
   await openFile('paper.md', '# Title\n\nFirst paragraph here.\n\nSecond paragraph.\n');
   await drag('Second paragraph.');

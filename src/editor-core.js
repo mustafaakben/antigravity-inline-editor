@@ -1,4 +1,4 @@
-import { EditorState, EditorSelection, Compartment, Prec, Text, Transaction } from "@codemirror/state";
+import { EditorState, EditorSelection, Compartment, Prec, Text, Transaction, StateField, StateEffect } from "@codemirror/state";
 import { EditorView, keymap, Decoration, ViewPlugin, lineNumbers, highlightActiveLineGutter, highlightSpecialChars, drawSelection, dropCursor,
   rectangularSelection, crosshairCursor, highlightActiveLine } from "@codemirror/view";
 import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory, history, defaultKeymap, historyKeymap } from "@codemirror/commands";
@@ -19,6 +19,23 @@ const basicSetup = () => [
   highlightSelectionMatches(),
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap]),
 ];
+
+// Passages attached to the next message (quotes and comments) are tinted, and keep their place as
+// the text around them changes. The value of the effect is the whole list: [{ id, from, to }].
+const setAttached = StateEffect.define();
+const attachedField = StateField.define({
+  create: () => Decoration.none,
+  update(value, tr) {
+    value = value.map(tr.changes);
+    for (const effect of tr.effects) if (effect.is(setAttached)) {
+      const length = tr.state.doc.length;
+      value = Decoration.set(effect.value.filter(({ from, to }) => from < to && to <= length).map(({ id, from, to }) =>
+        Decoration.mark({ class: "edits-attached-text", attributes: { "data-attached": String(id) }, id }).range(from, to)), true);
+    }
+    return value;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
 
 // Sets up the language of a file ahead of the editor, while the file itself is still being read.
 let warmed = null;
@@ -176,7 +193,7 @@ const FORMATS = {
   }),
 };
 
-function create({ parent, markdown = false, live = false, wrap = true, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {}, onOpen = () => {}, onCopy = () => {} }) {
+function create({ parent, markdown = false, live = false, wrap = true, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onAttached = () => {}, onSearch = () => {}, onOpen = () => {}, onCopy = () => {} }) {
   const documents = new Map();
   let textOf = null, textValue = "";
   const readOnly = new Compartment(), wrapping = new Compartment();
@@ -222,8 +239,15 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
         ({ key, preventDefault: true, run: FORMATS[format] })) : []),
       indentWithTab, ...searchKeymap,
     ])),
+    attachedField,
     EditorView.domEventHandlers({
       scroll() { notifyPosition(); notifySelection(); },
+      // A plain click on an attached passage shows it in the list; the cursor still goes there.
+      click(event, view) {
+        const id = event.target.closest?.("[data-attached]")?.dataset.attached;
+        if (id && view.state.selection.main.empty) onAttached?.(Number(id));
+        return false;
+      },
       keydown(event) {
         if (event.key === "Tab" || ((event.metaKey || event.ctrlKey) && ["s", "f", "h"].includes(event.key.toLowerCase()))) event.stopPropagation();
         return false;
@@ -357,6 +381,19 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
         ...(bringCursor && !seen ? { selection: { anchor: line.from } } : {}) });
     },
     selectAll() { view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }); view.focus(); },
+    // The passages attached to the next message: [{ id, from, to }], replacing the earlier list.
+    setAttached(list) { view.dispatch({ effects: setAttached.of(list) }); },
+    // Where an attached passage is now, or null once its text is gone.
+    attachedRange(id) {
+      let found = null;
+      view.state.field(attachedField).between(0, view.state.doc.length, (from, to, value) => { if (value.spec.id === id) found = { from, to }; });
+      return found;
+    },
+    // Selects a passage and brings it into view.
+    reveal({ from, to }) {
+      view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }), userEvent: "select" });
+      view.focus();
+    },
     setWrap(value) {
       if (wrapped === value) return;
       wrapped = value;
@@ -394,7 +431,7 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
       let last = doc.lineAt(to);
       if (last.from === to && last.number > first.number) last = doc.line(last.number - 1);
       return {
-        text: doc.sliceString(from, to), startLine: first.number, endLine: last.number,
+        from, to, text: doc.sliceString(from, to), startLine: first.number, endLine: last.number,
         linePrefix: doc.sliceString(first.from, from), lineSuffix: doc.sliceString(Math.min(to, last.to), last.to),
         lineBefore: neighbor(doc, first.number, -1), lineAfter: neighbor(doc, last.number, 1),
         // Matches Raw's comment anchors: 50 adjacent characters without line breaks.

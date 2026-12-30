@@ -135,6 +135,45 @@ button:focus-visible, textarea:focus-visible, .edits-task:focus-visible { outlin
 .edits-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edits-attached { display: flex; gap: 6px; align-items: center; color: var(--foreground); white-space: nowrap; }
 .edits-link { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }
+.edits-link:hover { text-decoration: underline; }
+.edits-chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border: 0; border-radius: 6px; cursor: pointer;
+  font: inherit; font-weight: var(--font-weight-medium, 500); color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); }
+.edits-chip:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--link) 20%, transparent); }
+.edits-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+/* What is attached to the next message, after the native list: the file, a count, and a card for each item. */
+.edits-popover.edits-attachments { top: auto; bottom: 34px; right: 8px; width: min(380px, calc(100% - 16px)); max-height: min(520px, calc(100% - 84px)); padding: 8px;
+  display: flex; flex-direction: column; gap: 8px; border-radius: 16px; }
+.edits-popover.edits-attachments[hidden] { display: none; }
+.edits-attachments-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 2px; color: var(--link); }
+.edits-attachments-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground);
+  font-size: 14px; font-weight: var(--font-weight-medium, 500); }
+.edits-attachments-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 9999px; background: var(--secondary); color: var(--secondary-foreground);
+  font-size: 12px; font-weight: var(--font-weight-medium, 500); line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.edits-attachment { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--card); box-shadow: var(--chip-shadow); transition: border-color 120ms, box-shadow 120ms; }
+.edits-attachment:is(:hover, :focus-within) { border-color: var(--task-border); }
+.edits-attachment[data-flash="true"] { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 25%, transparent); }
+.edits-attachment-top { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.edits-attachment-lines { border: 0; padding: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 12px; color: var(--muted-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.edits-attachment-lines:not(:disabled):is(:hover, :focus-visible) { color: var(--link); text-decoration: underline; outline: none; }
+.edits-attachment-lines:disabled { cursor: default; }
+.edits-attachment-kind { flex: 1; font-size: 11px; color: var(--placeholder); }
+.edits-attachment[data-kind="comment"] .edits-attachment-kind { visibility: hidden; }
+.edits-attachment-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 120ms; }
+.edits-attachment:is(:hover, :focus-within) .edits-attachment-actions { opacity: 1; }
+@media (hover: none) { .edits-attachment-actions { opacity: 1; } }
+.edits-attachment-actions .edits-icon { width: 24px; height: 24px; }
+.edits-attachment-actions [data-action="remove"]:hover { color: var(--error); }
+.edits-attachment p { margin: 0; overflow-wrap: anywhere; }
+.edits-attachment-note { font-size: 14px; line-height: 20px; color: var(--foreground); white-space: pre-wrap; }
+.edits-attachment-quote { font-size: 12px; line-height: 17px; color: var(--muted-foreground); padding-inline-start: 8px; border-inline-start: 2px solid var(--task-border);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.edits-attachment-input { resize: none; min-height: 32px; padding: 4px 8px; border-radius: 6px; border: 0; outline: none; font: inherit; font-size: 14px;
+  line-height: 24px; color: var(--foreground); background: var(--secondary); overflow-y: auto; }
+.edits-attachment-input::placeholder { color: var(--placeholder); }
+.edits-attached-text { background: color-mix(in srgb, #f5c518 26%, transparent); border-radius: 2px; cursor: pointer; }
 
 /* Popovers: the outline and the view options. */
 .edits-popover { position: absolute; z-index: 40; top: 44px; max-height: calc(100% - 84px); overflow: auto; padding: 5px; font-size: 13px;

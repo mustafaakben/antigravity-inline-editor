@@ -91,7 +91,7 @@ If you installed from a clone, run `node bin/cli.mjs <command>` from the clone.
 - Files in a remote project, on another computer, are read only, because Antigravity lets plugins write only local files. Edits says so at the top. You can still read, find, quote, and comment.
 - In the Preview, tables and front matter show their Markdown while the cursor is in them. Line breaks inside a paragraph show as line breaks.
 - Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs are shown.
-- Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.
+- Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. The footer shows what is attached, and a click on it lists every item so you can edit its note, remove it, or go back to its text. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.
 - Antigravity handles ⌘L and some other shortcuts itself. Use ⌥⌘L or the popup to quote.
 
 ## Updating
