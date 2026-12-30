@@ -86,8 +86,8 @@ async function click(selector) {
     await page.call('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
 }
 const type = text => page.call('Input.insertText', { text });
-async function key(keyName, code, modifiers = 0) {
-  for (const t of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', { type: t, key: keyName, code, modifiers, windowsVirtualKeyCode: keyName.length === 1 ? keyName.toUpperCase().charCodeAt(0) : undefined });
+async function key(keyName, code, modifiers = 0, commands = []) {
+  for (const t of ['keyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', { type: t, key: keyName, code, modifiers, ...(t === 'keyDown' ? { commands } : {}), windowsVirtualKeyCode: keyName.length === 1 ? keyName.toUpperCase().charCodeAt(0) : undefined });
 }
 const MOD = process.platform === 'darwin' ? 4 : 2; // Meta on macOS, Ctrl elsewhere.
 
@@ -458,7 +458,8 @@ e2e('ticking a task in the Preview saves it, and undo takes it back', async () =
   await click('#mode-edit'); await click('.cm-line'); await key('End', 'End'); await type(' typed'); await click('#mode-preview');
   await waitFor(`${V}.querySelector('#preview h1')?.textContent === 'List typed'`);
   for (let i = 0; i < 2; i++) await press('#preview .edits-task');
-  for (let i = 0; i < 4; i++) await key('z', 'KeyZ', MOD);
+  // With the browser's own undo behind the key, as in a real window.
+  for (let i = 0; i < 4; i++) await key('z', 'KeyZ', MOD, ['undo']);
   await waitFor(`host.disk.get(host.file.resourceUri) === ${JSON.stringify(b64(text.replace('List', 'List typed')))}`);
   await openFile('locked.md', text, { canWrite: false });
   await press('#preview .edits-task'); await delay(300);

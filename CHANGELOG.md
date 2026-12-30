@@ -64,6 +64,7 @@ Speed:
 - Dragging a selection past the edge of the Preview no longer loses the Quote and Comment popup.
 - If Antigravity does not accept a comment, the comment box stays open with your note. Before, the note was lost.
 - While you write a comment in the Preview, the text it is about stays marked. Cancel brings the selection back.
+- ⌘Z in the Preview no longer undoes older typing out of sight. It takes back only tasks ticked there.
 - Table columns no longer split words in the middle.
 - Links to a heading in the same file now work.
 - Images the Preview cannot load show as a labeled chip instead of a broken picture.

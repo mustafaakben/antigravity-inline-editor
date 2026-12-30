@@ -868,7 +868,12 @@ ui.preview.addEventListener('click', event => {
 window.addEventListener('keydown', event => {
   if (state.mode !== 'preview' || !ui.composer.hidden || event.target.closest?.('input, textarea, .edits-popover')) return;
   const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
-  if (mod && !event.altKey && !event.shiftKey && key === 'z' && ticked) { event.preventDefault(); ticked--; editor.undo(); return; }
+  // Always handled here: left alone, the browser would undo or redo typing in the hidden editor.
+  if (mod && !event.altKey && (key === 'z' || key === 'y')) {
+    event.preventDefault();
+    if (key === 'z' && !event.shiftKey && ticked) { ticked--; editor.undo(); }
+    return;
+  }
   if (mod && !event.altKey && !event.shiftKey && key === 'a') { event.preventDefault(); document.getSelection().selectAllChildren(ui.preview); return; }
   if (mod || event.altKey) return;
   if (key === '?' && state.loaded) { event.preventDefault(); togglePopover(ui.shortcuts, ui.viewToggle); return; }
