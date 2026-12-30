@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Files open faster. The view is 40% smaller (it no longer bundles the MCP Apps SDK), and it sets up the editor, the Preview, and each language only when a file needs them.
+- A file is shown as soon as it is read; the check for a recovery draft happens right after, and editing starts when it is done.
+- Long Markdown files show their first screen at once and stream in the rest. When the file changes, the Preview replaces only the blocks that changed, so the page keeps its place.
+- Typing no longer copies the whole document on every key, and recovery drafts store only the changed text.
+- Files over about 400 KB are checked for outside changes less often (up to every 15 seconds), and right away when you return to the pane.
+- The find bar no longer searches the whole file again each time the cursor moves.
+
+### Added
+- `npm run bench` measures opening, typing, saving, and idle cost in headless Chrome.
+
 ## [0.7.0] - 2026-11-24
 
 Edits is now an Antigravity plugin. Antigravity 2.33 stopped opening the local debugging port that versions 0.6 and earlier attached through, so those versions no longer work with current Antigravity.

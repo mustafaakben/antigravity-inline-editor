@@ -5,6 +5,7 @@ const encoder = new TextEncoder();
 
 export function bytesFromBase64(base64) {
   if (base64.length > MAX_BYTES * 4 / 3 + 4) throw new Error('Edits supports UTF-8 text files up to 10 MB.');
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
   return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
 }
 
@@ -16,20 +17,43 @@ export function decode(base64) {
   try { text = decoder.decode(bytes); }
   catch { throw new Error('This file is not UTF-8 text, so Edits cannot open it. The file has not been changed.'); }
   if (text.includes('\0')) throw new Error('This file appears to be binary. Edits supports UTF-8 text.');
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  if (text.replace(/\r\n/g, '').includes('\r') || (eol === '\r\n' && text.replace(/\r\n/g, '').includes('\n')))
+  const bom = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191;
+  if (!text.includes('\r')) return { text, eol: '\n', bom };
+  const normalized = text.replace(/\r\n/g, '\n');
+  // Every line break must have been CRLF: no lone CR left, and no LF beyond the replaced ones.
+  if (normalized.includes('\r') || /(^|[^\r])\n/.test(text))
     throw new Error('Edits does not support files with mixed line endings. The file has not been changed.');
-  return { text: text.replace(/\r\n/g, '\n'), eol, bom: bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191 };
+  return { text: normalized, eol: '\r\n', bom };
 }
 
 export function encode(text, { eol = '\n', bom = false } = {}) {
   const source = (bom ? '﻿' : '') + (eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text);
   const bytes = encoder.encode(source);
   if (bytes.length > MAX_BYTES) throw new Error('Edits supports UTF-8 text files up to 10 MB.');
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
 }
+
+const isHigh = (text, i) => (text.charCodeAt(i) & 0xfc00) === 0xd800, isLow = (text, i) => (text.charCodeAt(i) & 0xfc00) === 0xdc00;
+// The one region where two texts differ: replacing before[from, to) with insert gives after.
+export function changedRange(before, after) {
+  let from = 0, to = before.length, end = after.length;
+  const shared = Math.min(to, end);
+  // Compare in blocks first; whole-string comparisons are far faster than a character loop.
+  for (let step = 65536; step >= 1; step = step >> 4) {
+    while (from + step <= shared && before.slice(from, from + step) === after.slice(from, from + step)) from += step;
+  }
+  for (let step = 65536; step >= 1; step = step >> 4) {
+    while (to - step >= from && end - step >= from && before.slice(to - step, to) === after.slice(end - step, end)) { to -= step; end -= step; }
+  }
+  // Never cut a surrogate pair in half: a lone half does not survive every JSON encoder.
+  if (from && isHigh(before, from - 1)) from--;
+  if (to < before.length && isLow(before, to)) { to++; end++; }
+  return { from, to, insert: after.slice(from, end) };
+}
+export const applyChange = (before, { from, to, insert }) => before.slice(0, from) + insert + before.slice(to);
 
 // A short, stable fingerprint of a file version (53-bit cyrb53 plus length), used to match
 // recovery drafts to the exact disk contents they were based on.
@@ -44,6 +68,8 @@ export function fingerprint(base64) {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}-${base64.length.toString(36)}`;
 }
+
+export const isMarkdown = name => /\.(md|markdown|mdx)$/i.test(name);
 
 export const clip = (text, max, keepEnd) => text.length <= max ? text :
   keepEnd ? `…${text.slice(-max)}` : `${text.slice(0, max)}…`;

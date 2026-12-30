@@ -103,7 +103,7 @@ button:focus-visible, textarea:focus-visible { outline: 1px solid var(--primary)
 .edits-modes button[aria-pressed="true"] { background: var(--secondary); color: var(--foreground); font-weight: var(--font-weight-medium, 500); }
 
 .edits-code { flex: 1; min-height: 0; overflow: hidden; }
-.edits[data-ready="false"] .edits-code, .edits[data-ready="false"] .edits-preview { visibility: hidden; }
+.edits[data-shown="false"] .edits-code, .edits[data-shown="false"] .edits-preview { visibility: hidden; }
 .edits[data-mode="preview"] .edits-code { display: none; }
 .edits[data-mode="edit"] .edits-preview { display: none; }
 .edits-empty { position: absolute; inset: 40px 0 0; display: flex; align-items: center; justify-content: center;
@@ -172,6 +172,8 @@ button:focus-visible, textarea:focus-visible { outline: 1px solid var(--primary)
 .edits-preview { flex: 1; min-height: 0; overflow: auto; padding: 26px 20px 40px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .edits-preview > :first-child { margin-top: 0 !important; }
 .edits-preview p { margin: 0 0 8px; }
+/* Long documents: skip layout and paint for blocks far from the screen. */
+.edits-long > :is(p, h1, h2, h3, h4, h5, h6, .edits-codeblock, .edits-table) { content-visibility: auto; contain-intrinsic-block-size: auto 60px; }
 .edits-preview h1, .edits-preview h2, .edits-preview h3, .edits-preview h4, .edits-preview h5, .edits-preview h6 { line-height: 1.3; color: var(--foreground); }
 .edits-preview h1 { font-size: 1.5em; font-weight: var(--font-weight-semibold, 600); margin: 24px 0 8px; letter-spacing: -.015em; }
 .edits-preview h2 { font-size: 1.25em; font-weight: var(--font-weight-semibold, 600); margin: 24px 0 8px; letter-spacing: -.015em; }

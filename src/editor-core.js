@@ -1,25 +1,13 @@
 import { basicSetup } from "codemirror";
-import { EditorState, EditorSelection, Compartment, Prec, Transaction } from "@codemirror/state";
+import { EditorState, EditorSelection, Compartment, Prec, Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab, undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.js";
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { python } from "@codemirror/lang-python";
-import { markdown } from "@codemirror/lang-markdown";
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
-
-function language(uri) {
-  const ext = uri.split(/[?#]/)[0].split(".").pop().toLowerCase();
-  if (["js", "jsx", "mjs", "cjs", "ts", "tsx"].includes(ext)) {
-    return javascript({ typescript: ["ts", "tsx"].includes(ext), jsx: ["jsx", "tsx"].includes(ext) });
-  }
-  return ({ json, py: python, pyw: python, md: markdown, markdown, css, html, htm: html })[ext]?.() ?? [];
-}
+import { languageForFile } from "./languages.js";
+import { changedRange } from "./text.js";
 
 // Colors come from the host's MCP Apps style variables (see styles.css), with fallbacks.
 const theme = EditorView.theme({
@@ -54,6 +42,7 @@ function neighbor(doc, number, step) {
 
 function create({ parent, uri = "", text = "", onChange = () => {}, onPosition = () => {}, onSave = () => {}, onSelection = () => {}, onSearch = () => {} }) {
   const documents = new Map();
+  let textOf = null, textValue = "";
   const readOnly = new Compartment();
   let currentUri = uri, locked = false, hostChange = false, frame = 0, destroyed = false, selectionFrame = 0;
   // Layout reads are not allowed inside update listeners, so selection consumers run next frame.
@@ -82,7 +71,7 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     });
   };
   const extensions = (fileUri) => [
-    basicSetup, theme, syntaxHighlighting(classHighlighter), language(fileUri), EditorView.lineWrapping, indentUnit.of("  "), EditorState.tabSize.of(2),
+    basicSetup, theme, syntaxHighlighting(classHighlighter), languageForFile(fileUri), EditorView.lineWrapping, indentUnit.of("  "), EditorState.tabSize.of(2),
     search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
@@ -98,7 +87,7 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     EditorView.updateListener.of(update => {
       if (update.docChanged && !hostChange) {
         inChange = true;
-        try { onChange(update.state.doc.toString()); } finally { inChange = false; }
+        try { onChange(); } finally { inChange = false; }
       }
       if (!hostChange && (update.selectionSet || update.docChanged)) notifyPosition();
       if (update.selectionSet || update.docChanged || update.focusChanged || update.geometryChanged) notifySelection();
@@ -139,12 +128,10 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     else if (!unchanged) {
       // Text changed outside the editor (disk sync, conflict choice): apply it as one minimal,
       // undoable edit so earlier undo history survives and ⌘Z can step back past it.
-      const previous = state.doc.toString();
-      let start = 0, endA = previous.length, endB = nextText.length;
-      while (start < endA && start < endB && previous.charCodeAt(start) === nextText.charCodeAt(start)) start++;
-      while (endA > start && endB > start && previous.charCodeAt(endA - 1) === nextText.charCodeAt(endB - 1)) { endA--; endB--; }
+      const { from, to, insert } = changedRange(state.doc.toString(), nextText);
       state = state.update({
-        changes: { from: start, to: endA, insert: nextText.slice(start, endB) },
+        changes: { from, to, insert },
+        ...(selection ? { selection: selectionFor(selection, nextText.length) } : {}),
         effects: readOnly.reconfigure(EditorState.readOnly.of(locked)),
         annotations: Transaction.userEvent.of("input.external"),
       }).state;
@@ -187,7 +174,13 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
   }
 
   return {
-    get text() { return view.state.doc.toString(); },
+    // The document as an immutable value: cheap to hold and compare (unlike its text).
+    get doc() { return view.state.doc; },
+    get text() {
+      const { doc } = view.state;
+      if (textOf !== doc) { textOf = doc; textValue = doc.toString(); }
+      return textValue;
+    },
     setDocument,
     getPosition: position,
     focus() { view.focus(); },
@@ -195,6 +188,13 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
     undo() { undo(view); view.focus(); },
     redo() { redo(view); view.focus(); },
     get history() { return { undo: undoDepth(view.state), redo: redoDepth(view.state) }; },
+    get hasSelection() { return !view.state.selection.main.empty; },
+    // Where the selection ends on screen, without collecting its text.
+    selectionRect() {
+      const { from, to, head } = view.state.selection.main;
+      const coords = from === to ? null : view.coordsAtPos(head, head === from ? 1 : -1);
+      return coords && { left: coords.left, top: coords.top, bottom: coords.bottom };
+    },
     // Describes the main nonempty selection with 1-based inclusive lines and nearby context.
     selection() {
       const { from, to, head } = view.state.selection.main;
@@ -232,4 +232,5 @@ function create({ parent, uri = "", text = "", onChange = () => {}, onPosition =
   };
 }
 
-export { create, language };
+export const textOfString = text => Text.of(text.split("\n"));
+export { create };

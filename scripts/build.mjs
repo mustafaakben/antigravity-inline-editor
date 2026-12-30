@@ -32,17 +32,25 @@ async function notices(metafile) {
   return [
     'Third-party software bundled in plugin/editor.html.',
     'The find bar and history icons are Material Symbols by Google, licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).',
-    '@modelcontextprotocol/ext-apps is bundled from its app-with-deps build, which includes the MCP TypeScript SDK (MIT) and zod (MIT).',
     ...sections,
   ].join('\n\n' + '-'.repeat(72) + '\n\n') + '\n';
 }
 
+// The sources use require() only to set modules up on first use. Resolve it like an import, or npm
+// packages would be bundled a second time from their CommonJS builds.
+const lazyRequire = {
+  name: 'lazy-require',
+  setup(build) {
+    build.onResolve({ filter: /^@codemirror\// }, ({ path, kind, resolveDir }) =>
+      kind === 'require-call' ? build.resolve(path, { kind: 'import-statement', resolveDir }) : undefined);
+  },
+};
+
 const result = await build({
+  plugins: [lazyRequire],
   entryPoints: [path('src/main.js')],
   bundle: true, format: 'esm', platform: 'browser', target: 'chrome120', minify: true,
   legalComments: 'none', write: false, metafile: true, outfile: path('plugin/editor.js'),
-  // Prefer the browser builds of the MCP SDK packages.
-  conditions: ['browser'],
   define: { EDITS_DEBUG: String(debugBuild) },
 });
 const script = result.outputFiles[0].text;

@@ -1,7 +1,7 @@
 // The view's pure text helpers, tested without a browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint } from '../../src/text.js';
+import { decode, encode, clip, formatQuote, formatComment, contextBlocks, attachmentLabel, fingerprint, changedRange, applyChange } from '../../src/text.js';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 
 test('decode normalizes CRLF and remembers the format', () => {
@@ -77,4 +77,25 @@ test('fingerprint is stable and tells file versions apart', () => {
   assert.equal(fingerprint(b64('same')), fingerprint(b64('same')));
   assert.notEqual(fingerprint(b64('one')), fingerprint(b64('two')));
   assert.match(fingerprint(b64('x')), /^[\w-]{1,128}$/);
+});
+
+test('changedRange finds the one edited region and applyChange replays it', () => {
+  assert.deepEqual(changedRange('abcdef', 'abXdef'), { from: 2, to: 3, insert: 'X' });
+  assert.deepEqual(changedRange('same', 'same'), { from: 4, to: 4, insert: '' });
+  // 😀 and 😁 share their first half; the change must cover whole characters.
+  assert.deepEqual(changedRange('a😀b', 'a😁b'), { from: 1, to: 3, insert: '😁' });
+  assert.ok(changedRange('😀', '🐀').insert.isWellFormed());
+  const base = 'x'.repeat(70000) + 'aaaa' + 'y'.repeat(70000);
+  let seed = 7;
+  const random = n => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 300; i++) {
+    const from = random(base.length), to = Math.min(base.length, from + random(50));
+    const next = base.slice(0, from) + ['', 'x', 'aa', '😀', 'long\ninsert'][random(5)] + base.slice(to);
+    assert.equal(applyChange(base, changedRange(base, next)), next);
+  }
+});
+
+test('decode refuses every kind of mixed line ending', () => {
+  for (const text of ['a\nb\r\n', '\na\r\n', 'a\r\n\n', 'a\rb', 'a\r\r\nb']) assert.throws(() => decode(b64(text)), /mixed line endings/, JSON.stringify(text));
+  assert.equal(decode(b64('\r\n\r\na')).text, '\n\na');
 });

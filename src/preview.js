@@ -5,12 +5,7 @@
 // code in this view, which can write files.
 import MarkdownIt from 'markdown-it';
 import { highlightCode, classHighlighter } from '@lezer/highlight';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
-import { python } from '@codemirror/lang-python';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { markdown } from '@codemirror/lang-markdown';
+import { parserForFence } from './languages.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
 const escape = md.utils.escapeHtml;
@@ -40,14 +35,16 @@ md.core.ruler.after('inline', 'task-lists', state => {
   }
 });
 
-// Every block remembers the source lines it came from (1-based, inclusive), so a selection in
-// the preview can be quoted with line numbers.
+// Every element remembers the source lines it came from (1-based, inclusive), so a selection in
+// the preview can be quoted with line numbers. Lines are relative to the top-level block, so a
+// block's HTML stays the same when text above it grows, and its DOM can be kept.
 md.core.ruler.push('source-lines', state => {
-  const offset = state.env.lineOffset || 0;
+  let base = 0;
   for (const token of state.tokens) {
     if (!token.map || token.nesting < 0) continue;
-    token.attrSet('data-line', String(token.map[0] + offset + 1));
-    token.attrSet('data-line-end', String(Math.max(token.map[0] + 1, token.map[1]) + offset));
+    if (token.level === 0) base = token.map[0];
+    token.attrSet('data-line', String(token.map[0] - base + 1));
+    token.attrSet('data-line-end', String(Math.max(token.map[0] + 1, token.map[1]) - base));
   }
 });
 
@@ -64,30 +61,17 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 };
 
 // Code blocks: a language header with a copy button, and the same syntax colors as the editor.
-const parsers = {};
-function parserFor(language) {
-  const name = language.toLowerCase();
-  const make = {
-    js: () => javascript(), javascript: () => javascript(), mjs: () => javascript(), cjs: () => javascript(),
-    jsx: () => javascript({ jsx: true }), ts: () => javascript({ typescript: true }), typescript: () => javascript({ typescript: true }),
-    tsx: () => javascript({ typescript: true, jsx: true }), json: () => json(), jsonc: () => json(),
-    py: () => python(), python: () => python(), css: () => css(), html: () => html(), xml: () => html(),
-    md: () => markdown(), markdown: () => markdown(),
-  }[name];
-  if (!make) return null;
-  return (parsers[name] ??= make().language.parser);
-}
-
-export function highlight(code, language) {
-  const parser = parserFor(language || '');
-  if (!parser) return escape(code);
+// Colors are added when a block comes near the screen (see createPreview), not while rendering.
+function highlight(code, language) {
+  const parser = parserForFence(language);
+  if (!parser) return null;
   let out = '';
   try {
     highlightCode(code, parser.parse(code), classHighlighter,
       (text, classes) => { out += classes ? `<span class="${classes}">${escape(text)}</span>` : escape(text); },
       () => { out += '\n'; });
     return out;
-  } catch { return escape(code); }
+  } catch { return null; }
 }
 
 md.renderer.rules.fence = (tokens, idx, options, env, self) => {
@@ -97,7 +81,7 @@ md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   return `<div class="edits-codeblock"${self.renderAttrs(token)}>` +
     `<div class="edits-codeblock-header"><span>${escape(language || 'text')}</span>` +
     `<button type="button" class="edits-copy" aria-label="Copy code" title="Copy code">${COPY}</button></div>` +
-    `<pre><code>${highlight(code, language)}</code></pre></div>\n`;
+    `<pre><code${language ? ` data-language="${escape(language)}"` : ''}>${escape(code)}</code></pre></div>\n`;
 };
 md.renderer.rules.code_block = (tokens, idx, options, env, self) =>
   `<div class="edits-codeblock"${self.renderAttrs(tokens[idx])}><pre><code>${escape(tokens[idx].content.replace(/\n$/, ''))}</code></pre></div>\n`;
@@ -108,11 +92,147 @@ function splitFrontMatter(text) {
   return match ? { front: match[1], body: text.slice(match[0].length) } : { front: null, body: text };
 }
 
-export const isMarkdown = name => /\.(md|markdown|mdx)$/i.test(name);
-
-export function renderMarkdown(text) {
+// The document as top-level blocks, each one element: { tokens, line, html }. HTML is made on demand.
+function parseBlocks(text) {
   const { front, body } = splitFrontMatter(text);
-  const head = front === null ? '' : `<pre class="edits-front-matter"><code>${escape(front)}</code></pre>`;
-  const lineOffset = front === null ? 0 : text.slice(0, text.length - body.length).split('\n').length - 1;
-  return head + md.render(body, { lineOffset });
+  const blocks = [], env = {};
+  let offset = 0;
+  if (front !== null) {
+    offset = text.slice(0, text.length - body.length).split('\n').length - 1;
+    blocks.push({ line: 0, html: `<pre class="edits-front-matter"><code>${escape(front)}</code></pre>` });
+  }
+  const tokens = md.parse(body, env);
+  for (let start = 0, i = 0, depth = 0; i < tokens.length; i++) {
+    depth += tokens[i].nesting;
+    if (depth) continue;
+    blocks.push({ line: offset + (tokens[start].map?.[0] ?? 0), html: null, tokens: tokens.slice(start, i + 1), env });
+    start = i + 1;
+  }
+  return blocks;
+}
+function htmlOf(block) {
+  if (block.html === null) {
+    block.html = md.renderer.render(block.tokens, md.options, block.env);
+    block.tokens = block.env = null;
+  }
+  return block.html;
+}
+
+const FIRST_BLOCKS = 40, FIRST_CHARS = 40_000; // Comfortably more than one screen.
+const SLICE = 8; // Milliseconds of work before yielding to the browser.
+const MANY_BLOCKS = 200;
+const PREFIX = 16_000; // Characters parsed for the first screen of a long document.
+
+// Runs work after the browser has painted, or shortly after in a frame that is not painting.
+function afterPaint(work) {
+  let done = false;
+  const run = () => { if (!done) { done = true; work(); } };
+  requestAnimationFrame(() => setTimeout(run));
+  setTimeout(run, 250);
+}
+
+// Renders Markdown into container. The first screen appears at once and the rest streams in; a
+// later update() touches only the blocks that changed, so scrolling and selections survive.
+export function createPreview(container) {
+  let source = null, blocks = [], placed = 0, timer = 0, partial = false;
+  const lineOf = new WeakMap(); // top-level element -> its block
+  const template = document.createElement('template');
+
+  const near = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting && color(target)) near.unobserve(target);
+  }, { root: container, rootMargin: '800px' });
+  function color(code) {
+    const selection = document.getSelection();
+    // Replacing the text would drop a selection inside it; it gets colors next time it scrolls in.
+    if (selection && !selection.isCollapsed && selection.containsNode(code, true)) return false;
+    const html = highlight(code.textContent, code.dataset.language);
+    if (html !== null) code.innerHTML = html;
+    return true;
+  }
+
+  // Builds the elements for blocks[from, to).
+  function build(from, to, colorNow) {
+    let html = '';
+    for (let i = from; i < to; i++) html += htmlOf(blocks[i]);
+    template.innerHTML = html;
+    const { content } = template;
+    for (let i = from, el = content.firstElementChild; i < to; i++, el = el.nextElementSibling) { blocks[i].el = el; lineOf.set(el, blocks[i]); }
+    for (const code of content.querySelectorAll('code[data-language]')) if (colorNow) color(code); else near.observe(code);
+    return content;
+  }
+
+  function stream() {
+    const end = performance.now() + SLICE;
+    do {
+      const to = Math.min(blocks.length, placed + 20);
+      container.append(build(placed, to, false));
+      placed = to;
+    } while (placed < blocks.length && performance.now() < end);
+    timer = placed < blocks.length ? setTimeout(stream) : 0;
+  }
+  function placeAll() {
+    clearTimeout(timer); timer = 0;
+    if (placed < blocks.length) { container.append(build(placed, blocks.length, false)); placed = blocks.length; }
+  }
+  function parseRest() { placeAll(); partial = false; show(parseBlocks(source)); }
+  // Completes whatever is still streaming, for callers that need the whole document.
+  function finish() {
+    if (partial) parseRest();
+    placeAll();
+  }
+
+  // Replaces the blocks that differ from the ones on screen, keeping equal ones at both ends.
+  function show(next) {
+    const old = blocks;
+    blocks = next;
+    container.classList.toggle('edits-long', blocks.length > MANY_BLOCKS);
+    let start = 0, oldEnd = old.length, end = blocks.length;
+    const keep = (block, previous) => { block.el = previous.el; lineOf.set(block.el, block); };
+    while (start < oldEnd && start < end && old[start].html === htmlOf(blocks[start])) { keep(blocks[start], old[start]); start++; }
+    while (oldEnd > start && end > start && old[oldEnd - 1].html === htmlOf(blocks[end - 1])) keep(blocks[--end], old[--oldEnd]);
+    const after = old[oldEnd]?.el ?? null;
+    for (let i = start; i < oldEnd; i++) {
+      for (const code of old[i].el.querySelectorAll('code[data-language]')) near.unobserve(code);
+      old[i].el.remove();
+    }
+    // The first screenful goes in now. If nothing is kept below it, the rest can stream in.
+    let chars = 0, to = start;
+    while (to < end && to - start < FIRST_BLOCKS && chars < FIRST_CHARS) chars += htmlOf(blocks[to++]).length;
+    container.insertBefore(build(start, to, true), after);
+    if (after) {
+      if (to < end) container.insertBefore(build(to, end, false), after);
+      placed = blocks.length;
+    } else {
+      placed = to;
+      if (placed < end) timer = setTimeout(stream);
+    }
+  }
+
+  return {
+    update(text) {
+      if (text === source) return;
+      const first = source === null;
+      if (!first) finish();
+      source = text;
+      // A long document first shows its beginning. Parsing all of it right after corrects anything
+      // the cut changed, such as a link defined further down.
+      const cut = first && text.length > PREFIX * 2 ? text.lastIndexOf('\n\n', PREFIX) : -1;
+      if (cut < 1) return show(parseBlocks(text));
+      partial = true;
+      show(parseBlocks(text.slice(0, cut + 1)));
+      clearTimeout(timer);
+      timer = 0;
+      afterPaint(() => { if (partial) parseRest(); });
+    },
+    finish,
+    // The 1-based source lines of the block element around a node.
+    linesAt(node) {
+      const el = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-line]');
+      if (!el || !container.contains(el)) return null;
+      let top = el;
+      while (top.parentElement !== container) top = top.parentElement;
+      const base = lineOf.get(top)?.line ?? 0;
+      return { start: base + Number(el.dataset.line), end: base + Number(el.dataset.lineEnd) };
+    },
+  };
 }

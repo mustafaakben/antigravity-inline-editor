@@ -339,6 +339,51 @@ e2e('Preview follows outside changes', async () => {
   await waitFor(`${V}.querySelector('#preview h1')?.textContent === 'Two'`, 5000);
 });
 
+e2e('a long Markdown file streams in completely and keeps unchanged blocks on outside edits', async () => {
+  const sections = Array.from({ length: 900 }, (_, i) => `## Part ${i}\n\nText ${i} with a [ref][r].\n\n\`\`\`js\nconst v${i} = ${i};\n\`\`\`\n\n`);
+  const text = sections.join('') + '[r]: https://example.com/late\n';
+  await openFile('long.md', text);
+  await waitFor(`${V}.querySelectorAll('#preview h2').length === 900`);
+  assert.equal(await page.eval(`[...${V}.querySelectorAll('#preview h2')].every((h, i) => h.textContent === 'Part ' + i)`), true, 'in order, none repeated');
+  // The definition sits at the end, far beyond the first screen that is parsed on its own.
+  await waitFor(`${V}.querySelector('#preview p a')?.getAttribute('href') === 'https://example.com/late'`);
+  await page.eval(`(() => { const p = ${V}.getElementById('preview'); p.scrollTop = 4000; p.querySelectorAll('h2')[800].__kept = true; p.querySelectorAll('h2')[2].__kept = true; return true; })()`);
+  const top = await page.eval(`${V}.getElementById('preview').scrollTop`);
+  // An agent inserts lines in the middle: blocks above and below keep their elements.
+  sections[400] = '## Part 400\n\nRewritten.\n\nExtra paragraph.\n\n';
+  await page.eval(`host.disk.set(host.file.resourceUri, ${JSON.stringify(b64(sections.join('') + '[r]: https://example.com/late\n'))}); true`);
+  await waitFor(`[...${V}.querySelectorAll('#preview p')].some(p => p.textContent === 'Extra paragraph.')`);
+  assert.equal(await page.eval(`(() => { const h = ${V}.querySelectorAll('#preview h2'); return h.length === 900 && h[2].__kept && h[800].__kept; })()`), true);
+  assert.equal(await page.eval(`${V}.getElementById('preview').scrollTop`), top);
+  // Line numbers below the edit still match the source.
+  await page.eval(`(() => { const doc = ${V}; const h = doc.querySelectorAll('#preview h2')[800]; h.scrollIntoView();
+    const range = doc.createRange(); range.selectNodeContents(h);
+    const sel = doc.getSelection(); sel.removeAllRanges(); sel.addRange(range); return true; })()`);
+  await key('q', 'KeyQ');
+  await waitFor('!!host.context');
+  const line = sections.join('').split('\n').indexOf('## Part 800') + 1;
+  assert.match(await page.eval('host.context.content[0].text'), new RegExp(`lines="${line}">`));
+  await waitFor(`!!${V}.querySelectorAll('#preview .edits-codeblock')[799].querySelector('.tok-keyword')`);
+});
+
+e2e('recovery drafts carry only the changed text', async () => {
+  await openFile('big.txt', 'line 😀 of text\n'.repeat(20000));
+  await page.eval('host.failWrites = true; host.log.length = 0; true');
+  await click('.cm-line');
+  await key('End', 'End');
+  await type(' 😁');
+  await waitFor(`host.log.some(m => m.params?.name === 'save_draft')`);
+  const sent = await page.eval(`host.log.find(m => m.params?.name === 'save_draft').params.arguments`);
+  assert.deepEqual(sent.patch, { from: 15, to: 15, insert: ' 😁' });
+  assert.equal(sent.draft, undefined);
+  await page.eval(`host.failWrites = false; document.getElementById('view').contentWindow.__stale = true; host.reload(); true`);
+  await waitForFreshView();
+  assert.equal(await page.eval(`${V}.querySelector('.cm-line').textContent`), 'line 😀 of text 😁');
+  await click('#save-restored');
+  await waitFor(`${V}.getElementById('status').textContent === 'Saved'`);
+  assert.equal(await disk(), 'line 😀 of text 😁\n' + 'line 😀 of text\n'.repeat(19999));
+});
+
 e2e('is read only when the host does not offer writes', async () => {
   await openFile('notes.txt', 'locked\n', { canWrite: false });
   assert.equal(await status(), 'Read only');

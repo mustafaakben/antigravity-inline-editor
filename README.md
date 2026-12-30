@@ -13,7 +13,7 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 
 - **Edit in place.** Supported files open in Edits in the side panel. Markdown opens in **Preview**, with an **Edit** button to switch to the editor. Code gets line numbers and syntax colors, and follows the app's light and dark themes.
 - **Autosave.** Changes are written 0.8 seconds after you stop typing, then read back to verify. ⌘S / Ctrl+S saves immediately.
-- **Outside changes sync in.** When an agent or another app changes the file, Edits picks it up within about 2 seconds. If the disk changes while you have pending edits, you choose between **Use disk version** and **Keep mine**.
+- **Outside changes sync in.** When an agent or another app changes the file, Edits picks it up within about 2 seconds (files over about 400 KB are checked less often, up to every 15 seconds, and whenever you return to the pane). If the disk changes while you have pending edits, you choose between **Use disk version** and **Keep mine**.
 - **Undo and redo.** ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Shift+Z) and toolbar buttons work across autosaves, including undoing an accidental Replace All.
 - **Find and replace.** Match case, whole word, regular expressions, and a live match count. ⌘F finds; ⌥⌘F (Ctrl+Alt+F) adds replace.
 - **Quote and Comment.** Select text in Preview or Edit, then choose **Quote** or **Comment** in the popup or the toolbar. The selection, its line numbers, and the surrounding lines are attached to your next message in the conversation.

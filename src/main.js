@@ -2,14 +2,14 @@
 // file opens in the side panel, and passes an opaque URI for that file. The view reads and writes
 // the file through Antigravity (MCP Apps resources), autosaves, and attaches Quote and Comment to
 // the user's next message as model context.
-import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from '@modelcontextprotocol/ext-apps/app-with-deps';
-import { create } from './editor-core.js';
-import { decode, encode, fingerprint, formatQuote, formatComment, contextBlocks, attachmentLabel } from './text.js';
-import { isMarkdown, renderMarkdown, COPIED_ICON } from './preview.js';
+import { createHost, applyTheme, applyStyleVariables, applyFontCss } from './host.js';
+import { decode, encode, fingerprint, changedRange, applyChange, isMarkdown, formatQuote, formatComment, contextBlocks, attachmentLabel } from './text.js';
 import { DEBUG, debug, debugSink } from './debug.js';
 
 const VERSION = '0.7.0';
-const AUTOSAVE_DELAY = 800, RETRY_DELAY = 3000, SYNC_INTERVAL = 2000, DRAFT_DELAY = 400;
+const AUTOSAVE_DELAY = 800, RETRY_DELAY = 3000, DRAFT_DELAY = 400;
+// Outside changes are found by re-reading the file, so large files are checked less often.
+const SYNC_INTERVAL = 2000, SYNC_MAX = 15000, SYNC_BYTES_PER_MS = 256;
 const WRITE_METHOD = 'com.google.antigravity/resources/write';
 const RESOURCES_KEY = 'com.google.antigravity/resources';
 const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -29,9 +29,12 @@ const ui = {
 
 const state = {
   file: null, loaded: false, loading: false, saving: null, saveAgain: false, syncing: false,
-  baseline: '', baseText: '', draft: '', eol: '\n', bom: false, baseHash: '',
+  // The file as last read or written: its bytes (base64), text, and the editor's document for it.
+  baseline: '', baseText: '', baseDoc: null, baseHash: '', eol: '\n', bom: false,
+  text: '', // The current text until the editor exists; then the editor holds it.
+  settled: false, // The recovery-draft check is over, so editing may begin.
   conflict: false, error: false, message: '', notice: null, canWrite: false, canAttach: false,
-  attachments: [], pendingComment: null, revision: 0, draftStored: false,
+  attachments: [], pendingComment: null, revision: 0, draftStored: false, wholeDrafts: false,
   markdown: false, mode: 'edit',
   // A restored draft is matched by file name and contents only, so it is never written until the
   // user types, saves, or chooses Save: two different files can share a name and contents.
@@ -40,61 +43,103 @@ const state = {
   // attachments start over once the user leaves this pane, which is how a message gets sent.
   attachmentsStale: false,
 };
-const dirty = () => state.loaded && state.draft !== state.baseText;
+
+// The editor and the preview are set up the first time they are shown. (esbuild compiles require()
+// of a bundled module into a synchronous, run-once initializer.) A Markdown file that is only read
+// never pays for the editor.
+let editor = null, preview = null;
+function ensureEditor() {
+  if (editor) return editor;
+  const { create } = require('./editor-core.js');
+  editor = create({
+    parent: ui.code, uri: state.file.name, text: state.text,
+    onChange() {
+      if (!state.loaded) return;
+      state.revision++; state.restored = false;
+      if (!state.conflict) { state.error = false; state.message = ''; }
+      scheduleDraft(); scheduleSave(); requestRender();
+    },
+    onPosition() { if (dirty()) scheduleDraft(); },
+    onSelection() { updateSelection(); updateHistory(); },
+    onSave() { save(); },
+    onSearch(open) { ui.find.setAttribute('aria-pressed', String(open)); },
+  });
+  state.baseDoc = editor.doc;
+  editor.setReadOnly(!editable());
+  return editor;
+}
+function ensurePreview() {
+  return preview ??= require('./preview.js').createPreview(ui.preview);
+}
+
+const editable = () => state.settled && state.canWrite;
+const currentText = () => editor ? editor.text : state.text;
+// Documents are immutable and share structure, so this compares only what changed, once per edit.
+let comparedDoc = null, comparedBase = null, differs = false;
+function dirty() {
+  if (!state.loaded || !editor) return false;
+  const { doc } = editor;
+  if (doc !== comparedDoc || state.baseDoc !== comparedBase) {
+    comparedDoc = doc; comparedBase = state.baseDoc;
+    differs = !doc.eq(state.baseDoc);
+  }
+  return differs;
+}
 let saveTimer = 0, draftTimer = 0, noticeTimer = 0;
 
-const app = new App({ name: 'Edits', version: VERSION }, {}, { autoResize: false });
-
-const editor = create({
-  parent: ui.code,
-  onChange(text) {
-    if (!state.loaded) return;
-    state.draft = text; state.revision++; state.restored = false;
-    if (!state.conflict) { state.error = false; state.message = ''; }
-    scheduleDraft(); scheduleSave(); queueMicrotask(render);
-  },
-  onPosition() { if (dirty()) scheduleDraft(); },
-  onSelection() { updateSelection(); updateHistory(); },
-  onSave() { save(); },
-  onSearch(open) { ui.find.setAttribute('aria-pressed', String(open)); },
-});
-editor.setReadOnly(true);
+const host = createHost({ name: 'Edits', version: VERSION });
 
 // ---- Rendering --------------------------------------------------------------------------------
 
+// Writes to the DOM only when a value changed: render() runs on every edit.
+const written = new Map();
+function set(el, key, value) {
+  let values = written.get(el);
+  if (!values) written.set(el, values = {});
+  if (values[key] === value) return;
+  values[key] = value;
+  if (key.startsWith('data-') || key.startsWith('aria-')) el.setAttribute(key, value); else el[key] = value;
+}
+const previewKeys = [...ui.popup.querySelectorAll('[data-preview-key]')];
+
+let renderFrame = 0;
+function requestRender() { renderFrame ||= requestAnimationFrame(render); }
+
 function render() {
-  const busy = state.saving || dirty();
+  cancelAnimationFrame(renderFrame); renderFrame = 0;
+  const unsaved = dirty(), busy = state.saving || unsaved, inPreview = state.mode === 'preview';
   const text = !state.file ? '' : state.loading && !state.loaded ? 'Loading…' : state.conflict || state.error ? state.message :
-    !state.canWrite ? 'Read only' : state.restored && dirty() ? 'Restored unsaved edits' : busy ? 'Saving…' : 'Saved';
+    !state.settled ? '' : !state.canWrite ? 'Read only' : state.restored && unsaved ? 'Restored unsaved edits' : busy ? 'Saving…' : 'Saved';
   // Like the native viewer, Preview stays quiet unless something needs attention.
-  ui.status.textContent = state.mode === 'preview' && ['Saved', 'Read only'].includes(text) ? '' : text;
-  ui.status.title = text === 'Saved' ? 'Saved and verified on disk' :
-    text === 'Read only' ? 'Antigravity does not allow writing this file from here.' : '';
-  ui.status.dataset.error = String(state.error);
-  ui.conflict.hidden = !state.conflict;
-  ui.restored.hidden = !(state.restored && dirty() && !state.conflict && state.canWrite);
-  ui.empty.hidden = !!(state.file && (state.loaded || state.loading));
-  ui.root.dataset.ready = String(state.loaded);
-  ui.root.dataset.mode = state.mode;
-  ui.modes.hidden = !state.markdown || !state.loaded;
-  ui.modePreview.setAttribute('aria-pressed', String(state.mode === 'preview'));
-  ui.modeEdit.setAttribute('aria-pressed', String(state.mode === 'edit'));
-  editor.setReadOnly(!state.loaded || !state.canWrite);
+  set(ui.status, 'textContent', inPreview && ['Saved', 'Read only'].includes(text) ? '' : text);
+  set(ui.status, 'title', text === 'Saved' ? 'Saved and verified on disk' :
+    text === 'Read only' ? 'Antigravity does not allow writing this file from here.' : '');
+  set(ui.status, 'data-error', String(state.error));
+  set(ui.conflict, 'hidden', !state.conflict);
+  set(ui.restored, 'hidden', !(state.restored && unsaved && !state.conflict && state.canWrite));
+  set(ui.empty, 'hidden', !!(state.file && (state.loaded || state.loading)));
+  set(ui.root, 'data-shown', String(state.loaded));
+  set(ui.root, 'data-ready', String(state.settled));
+  set(ui.root, 'data-mode', state.mode);
+  set(ui.modes, 'hidden', !state.markdown || !state.loaded);
+  set(ui.modePreview, 'aria-pressed', String(inPreview));
+  set(ui.modeEdit, 'aria-pressed', String(!inPreview));
+  editor?.setReadOnly(!editable());
   updateHistory();
-  const count = state.attachments.length;
-  ui.attached.hidden = !count || state.attachmentsStale;
-  ui.attachedLabel.textContent = count === 1 ? '1 item attached to your next message' : `${count} items attached to your next message`;
-  ui.footer.dataset.error = String(!!state.notice?.error);
-  ui.hint.textContent = state.notice?.text ?? '';
+  const count = state.attachments.length, attached = count > 0 && !state.attachmentsStale;
+  set(ui.attached, 'hidden', !attached);
+  set(ui.attachedLabel, 'textContent', count === 1 ? '1 item attached to your next message' : `${count} items attached to your next message`);
+  set(ui.footer, 'data-error', String(!!state.notice?.error));
+  set(ui.hint, 'textContent', state.notice?.text ?? '');
   // The footer only appears for notices and pending attachments; the native viewer has none.
-  ui.footer.hidden = !state.notice && ui.attached.hidden;
-  for (const el of ui.popup.querySelectorAll('[data-preview-key]')) el.textContent = state.mode === 'preview' ? el.dataset.previewKey : '';
+  set(ui.footer, 'hidden', !state.notice && !attached);
+  for (const el of previewKeys) set(el, 'textContent', inPreview ? el.dataset.previewKey : '');
 }
 
 function updateHistory() {
-  const { undo, redo } = editor.history;
-  ui.undo.disabled = !undo || !state.canWrite;
-  ui.redo.disabled = !redo || !state.canWrite;
+  const { undo, redo } = editor?.history ?? {};
+  set(ui.undo, 'disabled', !undo || !editable());
+  set(ui.redo, 'disabled', !redo || !editable());
 }
 
 function notice(text, error = false) {
@@ -110,43 +155,46 @@ function setMode(mode) {
   state.mode = mode;
   hideSelection(); closeComposer(false);
   if (mode === 'preview') renderPreview();
+  else if (state.loaded) ensureEditor();
   render();
   if (mode === 'edit' && state.loaded) editor.focus();
 }
 
 function renderPreview() {
-  if (state.mode !== 'preview') return;
-  const top = ui.preview.scrollTop;
-  ui.preview.innerHTML = renderMarkdown(state.draft);
-  ui.preview.scrollTop = top;
+  if (state.mode === 'preview') ensurePreview().update(currentText());
 }
 
-function showDocument() {
+// Shows text in whichever views exist. Call after adopt(), so the base document matches.
+function showDocument(text, position) {
+  state.text = text;
+  if (editor && editor.text !== text) editor.setDocument({ uri: state.file.name, text, selection: position,
+    scrollAnchor: position?.scrollAnchor, scrollOffset: position?.scrollOffset });
+  updateBaseDoc();
   renderPreview();
-  if (editor.text !== state.draft) editor.setDocument({ uri: state.file.name, text: state.draft });
+}
+function updateBaseDoc() {
+  if (editor) state.baseDoc = editor.text === state.baseText ? editor.doc : require('./editor-core.js').textOfString(state.baseText);
 }
 
 // ---- File access through Antigravity ----------------------------------------------------------
 
 async function readDisk() {
-  const result = await app.readServerResource({ uri: state.file.resourceUri });
+  const result = await host.readResource(state.file.resourceUri);
   const content = result?.contents?.[0];
   if (typeof content?.blob === 'string') return content.blob;
   if (typeof content?.text === 'string') return encode(content.text);
   throw new Error('Antigravity returned no contents for this file.');
 }
 
-// Antigravity's write method is not in the spec, so the SDK needs a result schema (Standard Schema).
-const WriteResult = { '~standard': { version: 1, vendor: 'edits', validate: value => ({ value }) } };
 async function writeDisk(blob) {
-  const result = await app.request({ method: WRITE_METHOD, params: { uri: state.file.resourceUri, blob } }, WriteResult);
+  const result = await host.request(WRITE_METHOD, { uri: state.file.resourceUri, blob });
   if (result?.isError) throw new Error('Antigravity refused to write the file.');
 }
 
 // ---- Recovery drafts (kept by the plugin server, since frames have no lasting storage) --------
 
 async function tool(name, args) {
-  const result = await app.callServerTool({ name, arguments: args });
+  const result = await host.callTool(name, args);
   if (result?.isError) throw new Error(result.content?.[0]?.text || `${name} failed.`);
   return result?.structuredContent ?? {};
 }
@@ -156,69 +204,90 @@ function scheduleDraft() {
   draftTimer = setTimeout(storeDraft, DRAFT_DELAY);
 }
 
+// The fingerprint of the file version edits are based on, computed when a draft first needs it.
+const baseHash = () => state.baseHash ||= fingerprint(state.baseline);
+
 async function storeDraft() {
   clearTimeout(draftTimer);
-  if (!state.loaded || !state.baseHash) return;
-  const { name } = state.file, baseHash = state.baseHash;
+  if (!state.settled) return;
+  const key = { name: state.file.name, baseHash: baseHash() };
   try {
     if (dirty()) {
-      await tool('save_draft', { name, baseHash, draft: state.draft, position: editor.getPosition() });
-      state.draftStored = true;
+      const text = currentText(), position = editor.getPosition();
+      state.draftStored = true; // Before the request, so a save that finishes meanwhile clears it.
+      if (!state.wholeDrafts) {
+        // Only the changed region travels; the file version it applies to is part of the key.
+        try { await tool('save_draft', { ...key, patch: changedRange(state.baseText, text), position }); return; } catch { /* try the whole text */ }
+      }
+      // A plugin server from before patches, still running after an update, wants the whole text.
+      await tool('save_draft', { ...key, draft: text, position });
+      state.wholeDrafts = true;
     } else if (state.draftStored) {
-      await tool('clear_draft', { name, baseHash });
       state.draftStored = false;
+      await tool('clear_draft', key);
     }
   } catch { /* Recovery is best effort; autosave is the primary path. */ }
 }
 
-async function clearDraftFor(baseHash) {
-  if (!state.draftStored || !baseHash) return;
+async function clearDraftFor(hash) {
+  if (!state.draftStored || !hash) return;
   state.draftStored = false;
-  try { await tool('clear_draft', { name: state.file.name, baseHash }); } catch { /* best effort */ }
+  try { await tool('clear_draft', { name: state.file.name, baseHash: hash }); } catch { /* best effort */ }
 }
 
 // ---- Loading, saving, syncing ------------------------------------------------------------------
 
 function adopt(base64) {
   const value = decode(base64);
-  Object.assign(state, { baseline: base64, baseText: value.text, eol: value.eol, bom: value.bom, baseHash: fingerprint(base64) });
-  return value;
+  Object.assign(state, { baseline: base64, baseText: value.text, eol: value.eol, bom: value.bom, baseHash: '' });
+  return value.text;
 }
 
 async function load() {
-  state.loading = true; state.error = false; state.message = ''; render();
+  const { file } = state;
+  Object.assign(state, { loading: true, loaded: false, settled: false, error: false, message: '', restored: false, draftStored: false });
+  render();
   try {
-    const value = adopt(await readDisk());
-    state.draft = value.text;
+    const disk = await readDisk();
+    if (state.file !== file) return;
+    const text = adopt(disk);
     state.loaded = true; state.conflict = false;
-    let position;
-    try {
-      const { draft } = await tool('load_draft', { name: state.file.name, baseHash: state.baseHash });
-      if (draft && typeof draft.draft === 'string' && draft.draft !== value.text) {
-        state.draft = draft.draft; state.draftStored = true; state.restored = true; position = draft.position;
-        notice('Restored unsaved edits from your last session. Save or Discard them.');
-      }
-    } catch { /* No recovery available. */ }
-    editor.setDocument({ uri: state.file.name, text: state.draft, selection: position,
-      scrollAnchor: position?.scrollAnchor, scrollOffset: position?.scrollOffset });
-    if (state.canWrite) scheduleSave();
-    // Restored edits open in the editor so they are visible; otherwise Markdown opens in Preview.
-    setMode(state.markdown && !dirty() ? 'preview' : 'edit');
+    // Show the file right away; editing starts once the recovery check below is done.
+    showDocument(text);
+    setMode(state.markdown ? 'preview' : 'edit');
+    await restoreDraft(file);
+    if (state.file !== file) return;
+    state.settled = true;
   } catch (error) {
+    if (state.file !== file) return;
     state.error = true; state.message = error.message;
     ui.emptyText.textContent = error.message;
-  } finally { state.loading = false; render(); }
+  } finally { if (state.file === file) { state.loading = false; render(); } }
+}
+
+async function restoreDraft(file) {
+  let draft;
+  try { ({ draft } = await tool('load_draft', { name: file.name, baseHash: baseHash() })); } catch { /* No recovery available. */ }
+  if (!draft || state.file !== file) return;
+  const text = draft.patch ? applyChange(state.baseText, draft.patch) : draft.draft;
+  if (typeof text !== 'string' || text === state.baseText) return;
+  // Restored edits open in the editor so they are visible.
+  ensureEditor();
+  showDocument(text, draft.position);
+  state.draftStored = true; state.restored = true;
+  setMode('edit');
+  notice('Restored unsaved edits from your last session. Save or Discard them.');
 }
 
 function scheduleSave(delay = AUTOSAVE_DELAY) {
   clearTimeout(saveTimer); saveTimer = 0;
-  if (!state.loaded || !state.canWrite || state.conflict || state.restored || !dirty()) return;
+  if (!editable() || state.conflict || state.restored || !dirty()) return;
   saveTimer = setTimeout(() => { saveTimer = 0; save(); }, delay);
 }
 
 // Read-before-write conflict detection and read-back verification, as in Raw-mode editors.
 async function write() {
-  const text = state.draft, previousHash = state.baseHash;
+  const { text, doc } = editor;
   try {
     const blob = encode(text, state);
     if (await readDisk() !== state.baseline) {
@@ -227,7 +296,8 @@ async function write() {
     }
     await writeDisk(blob);
     if (await readDisk() !== blob) throw new Error('Save could not be verified. Retrying…');
-    adopt(blob); state.baseText = text;
+    const previousHash = state.draftStored ? baseHash() : '';
+    Object.assign(state, { baseline: blob, baseText: text, baseDoc: doc, baseHash: '' });
     await clearDraftFor(previousHash);
     if (dirty()) scheduleDraft();
   } catch (error) {
@@ -240,7 +310,7 @@ function save() {
   state.restored = false;
   if (state.saving) { state.saveAgain = true; return state.saving; }
   clearTimeout(saveTimer); saveTimer = 0;
-  if (!state.loaded || !state.canWrite || state.conflict || !dirty()) return Promise.resolve();
+  if (!editable() || state.conflict || !dirty()) return Promise.resolve();
   state.error = false; state.message = '';
   state.saving = write().finally(() => {
     const again = state.saveAgain;
@@ -254,49 +324,54 @@ function save() {
 }
 
 async function useDisk() {
-  const previousHash = state.baseHash;
   state.conflict = false; state.error = false; state.message = '';
   try {
-    const value = adopt(await readDisk());
-    state.draft = value.text;
-    await clearDraftFor(previousHash);
-    showDocument();
+    const disk = await readDisk();
+    await clearDraftFor(baseHash());
+    showDocument(adopt(disk));
   } catch (error) { state.error = true; state.message = error.message; }
   render();
 }
 
 async function discardRestored() {
   state.restored = false;
-  await clearDraftFor(state.baseHash);
-  state.draft = state.baseText;
-  showDocument();
+  // Clear first: once the edits are gone from the screen, closing the pane must not bring them back.
+  await clearDraftFor(baseHash());
+  showDocument(state.baseText);
   render();
 }
 
 async function keepMine() {
-  const previousHash = state.baseHash;
   try {
-    adopt(await readDisk());
+    const disk = await readDisk(), previousHash = baseHash();
+    adopt(disk); updateBaseDoc();
     state.conflict = false; state.error = false; state.message = '';
     await clearDraftFor(previousHash);
     scheduleDraft();
     save();
-  } catch (error) { state.error = true; state.message = error.message; render(); }
+  } catch (error) { state.error = true; state.message = error.message; }
+  render();
 }
 
 // While there are no pending edits, pick up changes made by agents or other apps.
+const visible = () => !document.hidden && window.innerWidth > 0; // A frame in a hidden tab has no size.
 async function syncFromDisk() {
-  if (!state.loaded || state.loading || state.saving || state.conflict || state.syncing || dirty() || document.hidden) return;
+  if (!state.settled || state.saving || state.conflict || state.syncing || dirty() || !visible()) return;
   state.syncing = true;
   try {
-    const revision = state.revision, disk = await readDisk();
-    if (disk === state.baseline || dirty() || state.saving || state.revision !== revision) return;
-    const value = adopt(disk);
-    state.draft = value.text;
-    showDocument();
+    const { file, revision } = state, disk = await readDisk();
+    if (state.file !== file || disk === state.baseline || dirty() || state.saving || state.revision !== revision) return;
+    showDocument(adopt(disk));
     notice('Updated with changes made outside Edits.');
   } catch { /* A transient read failure is retried on the next interval. */ }
   finally { state.syncing = false; }
+}
+let syncTimer = 0;
+async function syncLoop() {
+  clearTimeout(syncTimer);
+  await syncFromDisk();
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncLoop, Math.max(SYNC_INTERVAL, Math.min(SYNC_MAX, state.baseline.length / SYNC_BYTES_PER_MS)));
 }
 
 // ---- Quote and Comment -------------------------------------------------------------------------
@@ -305,8 +380,8 @@ async function attach(kind, sel, text) {
   if (state.attachmentsStale) { state.attachments = []; state.attachmentsStale = false; }
   state.attachments.push({ label: attachmentLabel({ kind, name: state.file.name, sel }), text });
   try {
-    debug('attach.request', { count: state.attachments.length, caps: app.getHostCapabilities() });
-    const result = await app.updateModelContext({ content: contextBlocks(state.attachments) });
+    debug('attach.request', { count: state.attachments.length, caps: host.capabilities });
+    const result = await host.request('ui/update-model-context', { content: contextBlocks(state.attachments) });
     debug('attach.result', result);
     render();
     return true;
@@ -320,39 +395,50 @@ async function attach(kind, sel, text) {
 
 async function clearAttachments() {
   state.attachments = [];
-  try { await app.updateModelContext({ content: [] }); } catch { /* nothing attached */ }
+  try { await host.request('ui/update-model-context', { content: [] }); } catch { /* nothing attached */ }
   render();
-  editor.focus();
+  if (state.mode === 'edit') editor?.focus();
 }
 
-// Source lines around a range, for the context that frames a quote from the preview.
+// The current text's lines, split once per version of the text.
+let linesOf = null, lines = [];
+function sourceLines() {
+  const text = currentText();
+  if (text !== linesOf) { linesOf = text; lines = text.split('\n'); }
+  return lines;
+}
+// The nearest nonblank source line, for the context that frames a quote from the preview.
 function sourceLine(number, step) {
-  const lines = state.draft.split('\n');
+  const lines = sourceLines();
   for (let n = number + step; n >= 1 && n <= lines.length; n += step) if (lines[n - 1].trim()) return lines[n - 1];
   return '';
 }
 
 // A selection in the Markdown preview, mapped to source lines through the blocks' data-line tags.
-function previewSelection() {
+function previewRange() {
   const selection = document.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
   const range = selection.getRangeAt(0);
-  if (!ui.preview.contains(range.commonAncestorContainer)) return null;
-  const text = selection.toString();
-  if (!text.trim()) return null;
-  const block = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-line]');
-  const first = block(range.startContainer), last = block(range.endContainer);
-  const lines = state.draft.split('\n').length;
-  const startLine = Number(first?.dataset.line) || 1;
-  const endLine = Math.max(startLine, Number(last?.dataset.lineEnd ?? first?.dataset.lineEnd) || startLine);
+  return ui.preview.contains(range.commonAncestorContainer) && selection.toString().trim() ? range : null;
+}
+function previewRect(range) {
   const rects = range.getClientRects(), end = rects[rects.length - 1] ?? range.getBoundingClientRect();
-  return { text, startLine: Math.min(startLine, lines), endLine: Math.min(endLine, lines), linePrefix: '', lineSuffix: '',
-    lineBefore: sourceLine(startLine, -1), lineAfter: sourceLine(endLine, 1),
-    rect: { left: end.left, top: end.top, bottom: end.bottom } };
+  return { left: end.left, top: end.top, bottom: end.bottom };
+}
+function previewSelection() {
+  const range = previewRange();
+  if (!range) return null;
+  const text = document.getSelection().toString();
+  const first = preview.linesAt(range.startContainer), last = preview.linesAt(range.endContainer);
+  const total = sourceLines().length;
+  const startLine = first?.start || 1;
+  const endLine = Math.max(startLine, (last ?? first)?.end || startLine);
+  return { text, startLine: Math.min(startLine, total), endLine: Math.min(endLine, total), linePrefix: '', lineSuffix: '',
+    lineBefore: sourceLine(startLine, -1), lineAfter: sourceLine(endLine, 1), rect: previewRect(range) };
 }
 
 function currentSelection() {
-  return state.mode === 'preview' ? previewSelection() : editor.selection();
+  return state.mode === 'preview' ? previewSelection() : editor?.selection();
 }
 
 async function quote() {
@@ -379,7 +465,7 @@ function openComposer() {
 function closeComposer(refocus = true) {
   if (ui.composer.hidden) return;
   ui.composer.hidden = true; state.pendingComment = null;
-  if (refocus && state.mode === 'edit') editor.focus();
+  if (refocus && state.mode === 'edit') editor?.focus();
 }
 
 async function submitComment() {
@@ -403,20 +489,20 @@ function place(el, rect) {
 
 function hideSelection() { ui.popup.hidden = true; }
 
-function updatePreviewSelection() {
-  const sel = state.loaded && state.canAttach && ui.composer.hidden && previewSelection();
-  if (!sel?.rect) return hideSelection();
-  ui.popup.hidden = false;
-  place(ui.popup, sel.rect);
-}
 function updateSelection() {
-  if (state.mode === 'preview') return updatePreviewSelection();
-  const sel = state.loaded && state.canAttach && ui.composer.hidden && editor.hasFocus && editor.selection();
-  if (DEBUG && editor.selection()) debug('selection', { loaded: state.loaded, canAttach: state.canAttach, composer: ui.composer.hidden, focus: editor.hasFocus, rect: sel?.rect, mode: state.mode });
-  const code = ui.code.getBoundingClientRect();
-  if (!sel?.rect || sel.rect.bottom < code.top || sel.rect.top > code.bottom) return hideSelection();
+  if (!state.loaded || !state.canAttach || !ui.composer.hidden) return hideSelection();
+  let rect;
+  if (state.mode === 'preview') {
+    const range = previewRange();
+    rect = range && previewRect(range);
+  } else if (editor?.hasSelection && editor.hasFocus) {
+    rect = editor.selectionRect();
+    const code = rect && ui.code.getBoundingClientRect();
+    if (rect && (rect.bottom < code.top || rect.top > code.bottom)) rect = null;
+  }
+  if (!rect) return hideSelection();
   ui.popup.hidden = false;
-  place(ui.popup, sel.rect);
+  place(ui.popup, rect);
 }
 
 // ---- Events ------------------------------------------------------------------------------------
@@ -426,9 +512,9 @@ for (const [el, label] of [[ui.undo, 'Undo (⌘Z)'], [ui.redo, 'Redo (⇧⌘Z)']
 for (const el of ui.root.querySelectorAll('[data-keys]')) el.textContent = keys(el.dataset.keys);
 for (const el of [ui.popup, ui.undo, ui.redo])
   for (const type of ['mousedown', 'pointerdown']) el.addEventListener(type, event => event.preventDefault(), { capture: true });
-ui.undo.addEventListener('click', () => editor.undo());
-ui.redo.addEventListener('click', () => editor.redo());
-ui.find.addEventListener('click', () => { if (state.mode === 'preview') setMode('edit'); editor.toggleSearch(); });
+ui.undo.addEventListener('click', () => editor?.undo());
+ui.redo.addEventListener('click', () => editor?.redo());
+ui.find.addEventListener('click', () => { if (state.mode === 'preview') setMode('edit'); editor?.toggleSearch(); });
 ui.modePreview.addEventListener('click', () => setMode('preview'));
 ui.modeEdit.addEventListener('click', () => setMode('edit'));
 // Links open outside the view (http and https only); everything else stays put.
@@ -439,9 +525,10 @@ ui.preview.addEventListener('click', event => {
   let url;
   try { url = new URL(link.getAttribute('href'), 'https://invalid.example/'); } catch { return; }
   if (link.getAttribute('href').startsWith('#')) {
+    preview?.finish();
     document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
   } else if (['http:', 'https:'].includes(url.protocol) && url.hostname !== 'invalid.example') {
-    app.openLink({ url: url.href }).catch(() => notice('Antigravity could not open the link.', true));
+    host.request('ui/open-link', { url: url.href }).catch(() => notice('Antigravity could not open the link.', true));
   }
 });
 ui.useDisk.addEventListener('click', useDisk);
@@ -462,14 +549,14 @@ ui.preview.addEventListener('click', async event => {
   }
   if (!copied) return notice('Copying is not allowed here.', true);
   const icon = button.innerHTML;
-  button.innerHTML = COPIED_ICON;
+  button.innerHTML = require('./preview.js').COPIED_ICON;
   setTimeout(() => { button.innerHTML = icon; }, 1000);
 });
 // Preview has no text input, so single keys work like the native viewer: C comments, Q quotes.
 window.addEventListener('keydown', event => {
   if (state.mode !== 'preview' || event.metaKey || event.ctrlKey || event.altKey || !ui.composer.hidden) return;
   const key = event.key.toLowerCase();
-  if ((key !== 'c' && key !== 'q') || !previewSelection()) return;
+  if ((key !== 'c' && key !== 'q') || !previewRange()) return;
   event.preventDefault();
   if (key === 'c') openComposer(); else quote();
 });
@@ -480,8 +567,11 @@ ui.composerInput.addEventListener('input', () => {
   ui.composerInput.style.height = `${Math.min(300, ui.composerInput.scrollHeight)}px`;
 });
 // Preview selections: CodeMirror reports its own, the rendered Markdown needs the document's.
-document.addEventListener('selectionchange', () => { if (state.mode === 'preview') queueMicrotask(updateSelection); });
-ui.preview.addEventListener('scroll', () => { if (!ui.popup.hidden) updatePreviewSelection(); });
+let selectionFrame = 0;
+document.addEventListener('selectionchange', () => {
+  if (state.mode === 'preview') selectionFrame ||= requestAnimationFrame(() => { selectionFrame = 0; updateSelection(); });
+});
+ui.preview.addEventListener('scroll', () => { if (!ui.popup.hidden) updateSelection(); }, { passive: true });
 ui.clearAttached.addEventListener('click', clearAttachments);
 ui.cancel.addEventListener('click', () => closeComposer());
 // A plain button rather than a form: view frames may block form submission.
@@ -498,10 +588,10 @@ window.addEventListener('keydown', event => {
   const action = event.altKey ? ({ KeyM: 'comment', KeyF: 'replace' })[event.code] :
     ({ f: 'find', s: 'save', l: 'quote' })[event.key.toLowerCase()];
   if (!action) return;
-  if ((action === 'quote' || action === 'comment') && !(editor.hasFocus && editor.selection())) return;
+  if ((action === 'quote' || action === 'comment') && !(editor?.hasFocus && editor.hasSelection)) return;
   event.preventDefault(); event.stopImmediatePropagation();
   if ((action === 'find' || action === 'replace') && state.mode === 'preview') setMode('edit');
-  if (action === 'find' || action === 'replace') editor.openSearch({ replace: action === 'replace' });
+  if (action === 'find' || action === 'replace') editor?.openSearch({ replace: action === 'replace' });
   else if (action === 'save') save();
   else if (action === 'quote') quote();
   else openComposer();
@@ -511,7 +601,16 @@ for (const type of ['pagehide', 'visibilitychange']) window.addEventListener(typ
   if (type === 'visibilitychange' && !document.hidden) return;
   if (dirty()) { storeDraft(); save(); }
 });
-setInterval(syncFromDisk, SYNC_INTERVAL);
+// Check right away when the pane comes back into view or gets the focus.
+for (const type of ['focus', 'resize']) window.addEventListener(type, () => { if (visible()) wake(); });
+document.addEventListener('visibilitychange', () => { if (visible()) wake(); });
+let lastWake = 0;
+function wake() {
+  if (performance.now() - lastWake < SYNC_INTERVAL) return;
+  lastWake = performance.now();
+  syncLoop();
+}
+syncTimer = setTimeout(syncLoop, SYNC_INTERVAL);
 window.addEventListener('blur', () => {
   if (!state.attachments.length || !ui.composer.hidden) return;
   state.attachmentsStale = true;
@@ -533,19 +632,19 @@ function applyFont(fontFamily) {
 
 function applyContext(context) {
   if (!context) return;
-  if (context.theme) applyDocumentTheme(context.theme);
+  if (context.theme) applyTheme(context.theme);
   if (context.styles?.variables) {
-    applyHostStyleVariables(context.styles.variables);
+    applyStyleVariables(context.styles.variables);
     applyFont(context.styles.variables['--font-sans']);
   }
-  if (context.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);
+  if (context.styles?.css?.fonts) applyFontCss(context.styles.css.fonts);
   if (context[RESOURCES_KEY]) state.canWrite = !!context[RESOURCES_KEY].write;
 }
 
 // Capabilities vary by surface; read them before acting on the first notification.
 function refreshCapabilities() {
-  state.canWrite = !!app.getHostContext()?.[RESOURCES_KEY]?.write;
-  state.canAttach = !!app.getHostCapabilities()?.updateModelContext;
+  state.canWrite = !!host.context[RESOURCES_KEY]?.write;
+  state.canAttach = !!host.capabilities?.updateModelContext;
 }
 
 function openFile(file) {
@@ -558,29 +657,27 @@ function openFile(file) {
   load();
 }
 
-app.ontoolinput = ({ arguments: args }) => openFile(args?.file);
-app.ontoolresult = result => openFile(result?.structuredContent?.file);
-app.onhostcontextchanged = context => { debug('host.context', context); applyContext(context); render(); };
+host.ontoolinput = params => openFile(params?.arguments?.file);
+host.ontoolresult = result => openFile(result?.structuredContent?.file);
+host.oncontext = context => { debug('host.context', context); applyContext(context); render(); };
 
 render();
 if (DEBUG) {
-  debugSink(text => app.callServerTool({ name: 'save_draft', arguments: { name: '__edits_debug__', baseHash: 'debug', draft: text } }));
+  debugSink(text => host.callTool('save_draft', { name: '__edits_debug__', baseHash: 'debug', draft: text }));
   window.addEventListener('error', event => debug('window.error', { message: event.message, line: event.lineno }));
   window.addEventListener('unhandledrejection', event => debug('unhandled', { message: event.reason?.message ?? String(event.reason) }));
   window.addEventListener('keydown', event => { if (event.metaKey || event.ctrlKey) debug('key', { key: event.key, code: event.code, alt: event.altKey }); }, { capture: true });
   document.addEventListener('selectionchange', () => { const text = String(document.getSelection()); if (text) debug('dom.selection', { mode: state.mode, length: text.length }); });
-  app.fallbackNotificationHandler = async notification => debug('host.notification', notification);
-  app.fallbackRequestHandler = async request => { debug('host.request', request); return {}; };
+  host.onother = message => debug('host.notification', message);
   window.addEventListener('focus', () => debug('window.focus', {}));
   window.addEventListener('blur', () => debug('window.blur', {}));
   for (const id of ['quote', 'comment', 'composer-submit']) document.getElementById(id).addEventListener('click', () => debug(`click.${id}`, {}), { capture: true });
 }
 try {
-  await app.connect();
-  debug('connected', { hostInfo: app.getHostVersion(), caps: app.getHostCapabilities(), contextKeys: Object.keys(app.getHostContext() ?? {}), resources: app.getHostContext()?.['com.google.antigravity/resources'], displayMode: app.getHostContext()?.displayMode });
-  debug('styles', app.getHostContext()?.styles);
-  debug('theme', { theme: app.getHostContext()?.theme, platform: app.getHostContext()?.platform, scheme: getComputedStyle(document.documentElement).colorScheme });
-  applyContext(app.getHostContext());
+  await host.connect();
+  debug('connected', { hostInfo: host.info, caps: host.capabilities, contextKeys: Object.keys(host.context), resources: host.context[RESOURCES_KEY], displayMode: host.context.displayMode });
+  debug('styles', host.context.styles);
+  debug('theme', { theme: host.context.theme, platform: host.context.platform, scheme: getComputedStyle(document.documentElement).colorScheme });
   refreshCapabilities();
   if (!state.file) ui.emptyText.textContent = 'Open a text file from the side panel to edit it here.';
 } catch (error) {

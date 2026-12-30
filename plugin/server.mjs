@@ -55,8 +55,11 @@ export const TOOLS = [
   {
     name: 'save_draft',
     description: 'Stores a recovery draft for unsaved edits.',
-    inputSchema: { type: 'object', required: ['name', 'baseHash', 'draft'], properties: {
-      name: { type: 'string' }, baseHash: { type: 'string' }, draft: { type: 'string' },
+    inputSchema: { type: 'object', required: ['name', 'baseHash'], properties: {
+      name: { type: 'string' }, baseHash: { type: 'string' },
+      draft: { type: 'string', description: 'The whole text. Send this or patch.' },
+      patch: { type: 'object', description: 'The changed region of the file version: [from, to) becomes insert.', properties: {
+        from: { type: 'integer' }, to: { type: 'integer' }, insert: { type: 'string' } } },
       position: { type: 'object' } } },
     _meta: app(['app']),
   },
@@ -100,9 +103,15 @@ export class DraftStore {
   load(name, baseHash) {
     return this.#exclusive(async () => (await this.#read())[DraftStore.key(name, baseHash)] ?? null);
   }
-  save(name, baseHash, draft, position = {}, now = Date.now()) {
+  // content is the whole draft text, or a patch { from, to, insert } against the file version.
+  save(name, baseHash, content, position = {}, now = Date.now()) {
     const key = DraftStore.key(name, baseHash);
-    if (typeof draft !== 'string' || Buffer.byteLength(draft) > MAX_DRAFT_BYTES) throw new Error('Draft exceeds 10 MB.');
+    const whole = typeof content === 'string', text = whole ? content : content?.insert;
+    if (typeof text !== 'string') throw new Error('A draft needs its text or a patch.');
+    if (Buffer.byteLength(text) > MAX_DRAFT_BYTES) throw new Error('Draft exceeds 10 MB.');
+    if (!whole && !(Number.isInteger(content.from) && Number.isInteger(content.to) && content.from >= 0 && content.to >= content.from))
+      throw new Error('Invalid draft patch.');
+    const body = whole ? { draft: content } : { patch: { from: content.from, to: content.to, insert: text } };
     const clean = {};
     for (const field of ['anchor', 'head', 'scrollAnchor', 'scrollOffset', 'scrollTop', 'scrollLeft']) {
       const number = position?.[field];
@@ -110,7 +119,7 @@ export class DraftStore {
     }
     return this.#exclusive(async () => {
       const drafts = await this.#read();
-      drafts[key] = { name, baseHash, draft, position: clean, updatedAt: now };
+      drafts[key] = { name, baseHash, ...body, position: clean, updatedAt: now };
       const kept = Object.entries(drafts).filter(([, entry]) => now - (entry?.updatedAt ?? 0) < DRAFT_TTL)
         .sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, MAX_DRAFTS);
       await this.#write(Object.fromEntries(kept));
@@ -136,7 +145,7 @@ export function createServer({ html, store }) {
     edit_file: async ({ file } = {}) => result({ file: file ?? null },
       file?.name ? `Opened ${file.name} in Edits.` : 'Edits is open. Open a text file from the side panel to edit it.'),
     load_draft: async ({ name, baseHash }) => result({ draft: await store.load(name, baseHash) }, 'Draft loaded.'),
-    save_draft: async ({ name, baseHash, draft, position }) => result({ saved: await store.save(name, baseHash, draft, position) }, 'Draft stored.'),
+    save_draft: async ({ name, baseHash, draft, patch, position }) => result({ saved: await store.save(name, baseHash, patch ?? draft, position) }, 'Draft stored.'),
     clear_draft: async ({ name, baseHash }) => result({ cleared: await store.clear(name, baseHash) }, 'Draft cleared.'),
   };
   // The only outside resource: Google Sans, from the same address Antigravity loads it from, so

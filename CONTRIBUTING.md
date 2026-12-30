@@ -10,6 +10,7 @@ cd antigravity-inline-editor
 npm ci
 npm run check        # unit tests + build freshness check
 npm run test:e2e     # the view in headless Chrome
+npm run bench        # performance of the view (compare builds with -- --view=<editor.html>)
 ```
 
 Node 22.4 or newer is required.
@@ -24,6 +25,7 @@ Node 22.4 or newer is required.
 | `scripts/` | development | `build.mjs`, which builds `plugin/editor.html` |
 | `test/unit/` | development | `node:test` suites for the CLI, server, legacy cleanup, and text helpers |
 | `test/e2e/` | development | the view in headless Chrome against a mock MCP Apps host |
+| `test/perf/` | development | the benchmark, using the same mock host |
 | `docs/` | | architecture and compatibility notes |
 
 ## Making a change

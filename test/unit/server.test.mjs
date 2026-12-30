@@ -67,6 +67,18 @@ test('drafts round-trip, are private, and are cleared', async () => withStore(as
   await assert.rejects(readFile(join(dir, 'drafts.json')));
 }));
 
+test('drafts can be stored as a patch, and bad patches are refused', async () => withStore(async store => {
+  const handle = createServer({ html: async () => '', store });
+  const call = (name, args) => rpc(handle, 'tools/call', { name, arguments: { name: 'a.md', baseHash: 'h', ...args } }).then(r => r.result);
+  await call('save_draft', { patch: { from: 3, to: 5, insert: 'new', extra: 1 }, position: { anchor: 4 } });
+  const { draft } = (await call('load_draft', {})).structuredContent;
+  assert.deepEqual(draft.patch, { from: 3, to: 5, insert: 'new' });
+  assert.equal(draft.draft, undefined);
+  for (const patch of [{ from: 5, to: 3, insert: '' }, { from: -1, to: 3, insert: '' }, { from: 0, to: 1 }, { from: 0.5, to: 1, insert: '' }])
+    assert.equal((await call('save_draft', { patch })).isError, true, JSON.stringify(patch));
+  assert.equal((await call('save_draft', {})).isError, true);
+}));
+
 test('invalid draft arguments are reported as tool errors', async () => withStore(async store => {
   const handle = createServer({ html: async () => '', store });
   const { result } = await rpc(handle, 'tools/call', { name: 'save_draft', arguments: { name: 'a', baseHash: '../x', draft: '' } });

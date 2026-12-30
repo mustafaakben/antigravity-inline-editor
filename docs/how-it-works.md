@@ -21,7 +21,7 @@ Antigravity reads ui://inline-editor/editor.html, renders it in an isolated fram
 edit_file with { file: { name: "notes.md", resourceUri: "antigravity-file://<view>/notes.md" } }
         │
         ▼
-the view (JSON-RPC over postMessage, through @modelcontextprotocol/ext-apps):
+the view (JSON-RPC over postMessage, src/host.js):
   • resources/read  antigravity-file://…                  → file bytes (base64), answered by Antigravity
   • com.google.antigravity/resources/write { uri, blob }  → writes the file, answered by Antigravity
   • ui/update-model-context                                → Quote and Comment, attached to the next message
@@ -33,14 +33,16 @@ the view (JSON-RPC over postMessage, through @modelcontextprotocol/ext-apps):
 - Speaks MCP over stdio (newline-delimited JSON-RPC 2.0) with no dependencies, so the plugin folder needs no `node_modules`.
 - `edit_file` is the file-viewer tool. Antigravity hides it from the model. It just echoes the file it was opened with.
 - `load_draft`, `save_draft`, and `clear_draft` are callable only by the view (`visibility: ["app"]`). View frames have no lasting storage, so recovery drafts live in `${PLUGIN_DATA}/drafts.json` (`~/.gemini/antigravity/plugin_data/inline-editor/`), written atomically with owner-only permissions.
-- The view receives an opaque URI, not the file's path, so drafts are keyed by file name plus a fingerprint of the exact disk contents they were based on. A draft is offered again only when the file on disk is unchanged since.
+- The view receives an opaque URI, not the file's path, so drafts are keyed by file name plus a fingerprint of the exact disk contents they were based on. A draft holds only the changed region of that version. It is offered again only when the file on disk is unchanged since.
 - `INLINE_EDITOR_HTML` can point the server at another build of the view, for development. Antigravity fetches the view fresh each time a file opens.
 
 ## View (`src/`, built into `plugin/editor.html`)
 
-- `main.js` connects to Antigravity with the MCP Apps SDK, loads the file, and runs autosave: read-before-write conflict detection, then write, then read-back verification. A failed write retries every 3 seconds. While there are no pending edits it polls the file every 2 seconds to pick up outside changes.
+- `host.js` is a small MCP Apps client. It replaces the official SDK, whose schemas made up almost half of a page that Antigravity fetches and compiles on every open.
+- `main.js` loads the file, shows it, checks for a recovery draft, and runs autosave: read-before-write conflict detection, then write, then read-back verification. A failed write retries every 3 seconds. While there are no pending edits it re-reads the file every 2 seconds (every 2 to 15 seconds for files over about 400 KB) to pick up outside changes, because the host has no change notifications.
 - `editor-core.js` and `find-panel.js` are the CodeMirror 6 editor and find bar. Outside changes are applied as one minimal edit, so undo history survives disk syncs.
-- `preview.js` renders the Markdown Preview with markdown-it. Raw HTML is escaped, so the preview cannot run code in a view that can write files.
+- `languages.js` holds the grammars. They, the editor, and the Preview are loaded with `require()`, which the build turns into run-once initializers, so a file only pays for what it uses.
+- `preview.js` renders the Markdown Preview with markdown-it, one top-level block at a time. The first screen appears at once, the rest streams in, and updates replace only the blocks that changed. Code is colored as it nears the screen. Raw HTML is escaped, so the preview cannot run code in a view that can write files.
 - `text.js` decodes and encodes file bytes, keeping line endings and the byte order mark, and formats Quote and Comment.
 - Colors come from the MCP Apps host style variables (`--color-background-primary`, `--color-text-primary`, …) that Antigravity derives from its theme, with fallbacks for every token.
 - `npm run build` bundles everything into `plugin/editor.html`, because the view's default CSP blocks external scripts and styles.
