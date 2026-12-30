@@ -38,6 +38,9 @@
       <button id="mode-edit" type="button" aria-pressed="true">Edit</button>
     </div>
   </div>
+  <div id="locked" class="edits-banner edits-locked" role="status" hidden>
+    <span><strong>Read only.</strong> Antigravity lets plugins save only files on this computer. To change this one, select text and send the agent a comment.</span>
+  </div>
   <div id="conflict" class="edits-banner" role="alert" hidden>
     <span>This file also changed on disk. Which version do you want?</span>
     <button id="use-disk" type="button" class="edits-button" title="Discard your edits and show the file as it is on disk">Use disk version</button>
@@ -80,7 +83,7 @@
   </dialog>
   <div id="selection" class="edits-selection" hidden>
     <div class="edits-pill">
-      <button id="comment" type="button"><span>Comment</span><span class="edits-key" data-keys="⌥⌘M"></span></button>
+      <button id="comment" type="button"><span>Comment</span><span class="edits-key" data-keys="⌥⌘C"></span></button>
       <button id="quote" type="button"><span>Quote</span><span class="edits-key" data-keys="⌥⌘L"></span></button>
     </div>
   </div>

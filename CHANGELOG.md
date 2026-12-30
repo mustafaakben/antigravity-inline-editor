@@ -31,7 +31,7 @@ Writing Markdown:
 
 Shortcuts:
 - **A sheet with every shortcut.** Open it with the **?** button in the toolbar, or with ⌥⌘/. It shows the keys for your system and only what applies to the open file.
-- ⌥⌘L quotes and ⌥⌘M comments, in both modes. ⇧⌘O opens the outline, and ⌘A in the Preview selects the whole document.
+- ⌥⌘L quotes and ⌥⌘C comments, in both modes. ⇧⌘O opens the outline, and ⌘A in the Preview selects the whole document.
 
 View options, remembered for every file:
 - **Wrap lines** (⌥Z), line numbers, full width, and text size. The same menu copies the whole file.
@@ -43,7 +43,7 @@ For developers:
 ### Changed
 
 Behavior to know about:
-- C and Q in the Preview now type letters. Comment and quote with ⌥⌘M and ⌥⌘L, or with the popup.
+- C and Q in the Preview now type letters. Comment and quote with ⌥⌘C and ⌥⌘L, or with the popup.
 - A quote from the Preview holds the text as it is in the file, including marks inside the selection.
 - Line breaks inside a paragraph show as line breaks in the Preview.
 - The Quote shortcut shown in Edit is now ⌥⌘L, because Antigravity can take ⌘L for itself.
@@ -71,6 +71,8 @@ Speed:
 - Dragging a selection past the edge of the Preview no longer loses the Quote and Comment popup.
 - If Antigravity does not accept a comment, the comment box stays open with your note. Before, the note was lost.
 - While you write a comment in the Preview, the text it is about stays marked. Cancel brings the selection back.
+- A file that Antigravity does not let Edits change, such as one in a remote project, now says so at the top. Before, the Preview gave no reason.
+- Enter on an empty bullet leaves the list, and the next words no longer count as part of the last bullet.
 - Table columns no longer split words in the middle.
 - Links to a heading in the same file now work.
 - Images the Preview cannot load show as a labeled chip instead of a broken picture.

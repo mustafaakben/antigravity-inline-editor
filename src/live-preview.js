@@ -5,7 +5,7 @@
 // Two parts draw it. A view plugin styles text and hides marks for what is on screen. A state field
 // holds whole blocks (tables and front matter) that are shown rendered until the cursor is in them;
 // CodeMirror wants anything that replaces line breaks to come from the state.
-import { StateField, StateEffect, EditorState, EditorSelection, Prec } from "@codemirror/state";
+import { StateField, StateEffect, EditorState, EditorSelection, Prec, Transaction } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
@@ -20,6 +20,9 @@ const withMod = event => macKeys ? event.metaKey : event.ctrlKey;
 // `at` is the place whose marks show: the cursor, or null while nobody is writing. It stands still
 // while the pointer is down, so text never moves under a click or a drag, and a selection made with
 // the pointer shows no marks at all.
+// Focus often comes just ahead of a click, as when returning from the chat box, so it shows marks
+// only after FOCUS_DELAY, or at once when the cursor is moved or something is typed.
+const FOCUS_DELAY = 150;
 const setPressed = StateEffect.define(), setFocused = StateEffect.define();
 const cursorField = StateField.define({
   create: () => ({ focused: false, pressed: false, dragged: false, at: null }),
@@ -31,6 +34,7 @@ const cursorField = StateField.define({
     }
     if (tr.selection) dragged = tr.isUserEvent("select.pointer");
     if (tr.docChanged && tr.isUserEvent("input")) pressed = false; // Typing can overtake the release.
+    if (tr.isUserEvent("input.type") || (tr.annotation(Transaction.userEvent) === "select" && tr.selection)) focused = true;
     const { main } = tr.state.selection;
     if (!pressed) at = focused && !tr.state.readOnly && (main.empty || !dragged) ? main.head : null;
     else if (at !== null) at = tr.changes.mapPos(at);
@@ -108,6 +112,9 @@ class Block extends WidgetType {
   toDOM(view) {
     const el = element("div", `edits-block edits-block-${this.kind}`);
     el.innerHTML = this.kind === "table" ? rendered().blockHtml(this.source, this.references) : rendered().frontMatterHtml(this.source);
+    // The press focuses the editor. If the cursor is already here, the block would turn into its source
+    // before the release, and the click would be lost.
+    el.addEventListener("mousedown", event => { if (event.button === 0) view.dispatch({ effects: setPressed.of(true) }); });
     el.addEventListener("click", event => {
       const copy = event.target.closest(".edits-table-copy"), link = event.target.closest("a[href]");
       if (copy) return this.actions.onCopy(this.source, copy);
@@ -386,16 +393,27 @@ export function livePreview(actions) {
       this.tree = syntaxTree(view.state);
       Object.assign(this, draw(view, blocks, actions));
       this.release = event => {
-        // A release outside the frame can go unseen; the next move tells.
-        if (event.type === "mousemove" && event.buttons & 1) return;
-        if (!view.state.field(cursorField, false)?.pressed || this.releasing) return;
-        // After CodeMirror has finished with the same event.
-        this.releasing = setTimeout(() => { this.releasing = 0; view.dispatch({ effects: setPressed.of(false) }); });
+        // A release outside the frame can go unseen; a move without a button tells. Give the release
+        // itself time to arrive first, as some input tools report no button while it is held.
+        const moved = event.type === "mousemove";
+        if (moved && (event.buttons & 1 || this.releasing)) return;
+        if (!view.state.field(cursorField, false)?.pressed) return;
+        clearTimeout(this.releasing);
+        // At the earliest after CodeMirror has finished with the same event.
+        this.releasing = setTimeout(() => { this.releasing = 0; view.dispatch({ effects: [setPressed.of(false), setFocused.of(view.hasFocus)] }); }, moved ? 300 : 0);
       };
       for (const type of ["mouseup", "mousemove", "dragend", "blur"]) window.addEventListener(type, this.release, true);
-      if (view.hasFocus) this.focusing = setTimeout(() => view.dispatch({ effects: setFocused.of(view.hasFocus) }));
+      if (view.hasFocus) this.focus(0);
+    }
+    focus(delay) {
+      clearTimeout(this.focusing);
+      this.focusing = setTimeout(() => {
+        const { focused, pressed } = this.view.state.field(cursorField);
+        if (!pressed && focused !== this.view.hasFocus) this.view.dispatch({ effects: setFocused.of(this.view.hasFocus) });
+      }, delay);
     }
     update(update) {
+      if (update.focusChanged && update.view.hasFocus) this.focus(FOCUS_DELAY);
       const tree = syntaxTree(update.state);
       if (!update.docChanged && !update.viewportChanged && tree === this.tree && update.state.readOnly === update.startState.readOnly &&
         update.state.field(cursorField).at === update.startState.field(cursorField, false)?.at &&
@@ -413,7 +431,7 @@ export function livePreview(actions) {
   });
   return [
     cursorField, blocks, text, EditorView.lineWrapping, EditorView.editorAttributes.of({ class: "edits-live" }),
-    EditorView.focusChangeEffect.of((_, focused) => setFocused.of(focused)),
+    EditorView.focusChangeEffect.of((_, focused) => focused ? null : setFocused.of(false)),
     Prec.highest(EditorView.domEventHandlers({
       mousedown(event, view) {
         if (event.button !== 0) return false;

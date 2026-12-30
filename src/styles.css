@@ -132,7 +132,6 @@ button:focus-visible, textarea:focus-visible, .edits-task:focus-visible { outlin
 .edits-status[data-error="true"]::before { background: var(--error); }
 .edits-stat:empty { display: none; }
 .edits-footer[data-error="true"] .edits-hint { color: var(--error); }
-.edits-hint { color: var(--error); }
 .edits-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edits-attached { display: flex; gap: 6px; align-items: center; color: var(--foreground); white-space: nowrap; }
 .edits-link { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }

@@ -4,7 +4,7 @@ import { EditorView, keymap, Decoration, ViewPlugin } from "@codemirror/view";
 import { indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { createFindPanel, openFind, toggleFind, findTheme } from "./find-panel.js";
-import { indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { languageForFile } from "./languages.js";
 import { livePreview } from "./live-preview.js";
@@ -94,6 +94,21 @@ function insertLink(view) {
     selection: isUrl || !text ? { anchor: from + 1 } : { anchor: from + text.length + 3, head: from + text.length + 6 } });
   return true;
 }
+// Enter on an empty bullet leaves the list. The blank line it leaves behind keeps Markdown from
+// reading the next words as part of the last bullet. Inner bullets step out one level as usual.
+function leaveList({ state, dispatch }) {
+  const { main } = state.selection, line = state.doc.lineAt(main.head);
+  if (state.readOnly || !main.empty || state.selection.ranges.length > 1 || main.head !== line.to || line.number === 1 ||
+    !/^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]*)?$/.test(line.text)) return false;
+  const above = state.doc.line(line.number - 1);
+  if (!above.text.trim()) return false;
+  let items = 0;
+  for (let node = syntaxTree(state).resolveInner(line.from + /^ */.exec(line.text)[0].length, 1); node; node = node.parent) if (node.name === "ListItem") items++;
+  if (items !== 1) return false;
+  dispatch(state.update({ changes: { from: line.from, to: line.to, insert: state.lineBreak }, selection: { anchor: line.from + state.lineBreak.length },
+    userEvent: "input", scrollIntoView: true }));
+  return true;
+}
 // Changes the start of every selected line. next(lines) returns a function from line to new line.
 function changeLines(view, next) {
   const { state } = view, { from, to } = state.selection.main;
@@ -180,6 +195,7 @@ function create({ parent, markdown = false, live = false, wrap = true, uri = "",
     ...(markdown ? [wrapSelection] : []), search({ top: true, createPanel: createFindPanel }), readOnly.of(EditorState.readOnly.of(locked)),
     Prec.highest(keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
+      ...(markdown ? [{ key: "Enter", run: leaveList }] : []),
       ...(markdown ? [["Mod-b", "bold"], ["Mod-i", "italic"], ["Mod-k", "link"], ["Mod-e", "code"], ["Mod-Shift-x", "strike"],
         ["Mod-Alt-0", "text"], ["Mod-Alt-1", "heading1"], ["Mod-Alt-2", "heading2"], ["Mod-Alt-3", "heading3"],
         ["Mod-Shift-7", "numbered"], ["Mod-Shift-8", "list"], ["Mod-Shift-9", "task"]].map(([key, format]) =>

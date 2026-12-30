@@ -18,7 +18,7 @@ const keys = text => mac ? text : text.replace(/⌥⌘/g, 'Ctrl+Alt+').replace(/
 
 const $ = id => document.getElementById(id);
 const ui = {
-  root: $('edits'), status: $('status'), conflict: $('conflict'), useDisk: $('use-disk'), keepMine: $('keep-mine'),
+  root: $('edits'), status: $('status'), conflict: $('conflict'), locked: $('locked'), useDisk: $('use-disk'), keepMine: $('keep-mine'),
   undo: $('undo'), redo: $('redo'), find: $('find'), code: $('code'), footer: $('footer'), hint: $('hint'),
   attached: $('attached'), attachedLabel: $('attached-label'), clearAttached: $('clear-attached'),
   popup: $('selection'), comment: $('comment'), quote: $('quote'),
@@ -113,13 +113,14 @@ function render() {
   const unsaved = dirty(), busy = state.saving || unsaved, inPreview = state.mode === 'preview';
   const text = !state.file ? '' : state.loading && !state.loaded ? 'Loading…' : state.conflict || state.error ? state.message :
     !state.settled ? '' : !state.canWrite ? 'Read only' : state.restored && unsaved ? 'Restored unsaved edits' : busy ? 'Saving…' : 'Saved';
-  // Preview stays quiet about a file nobody has touched here.
-  set(ui.status, 'textContent', inPreview && !state.revision && ['Saved', 'Read only'].includes(text) ? '' : text);
+  // Preview stays quiet about a file nobody has touched here, but always says when it cannot be edited.
+  set(ui.status, 'textContent', inPreview && !state.revision && text === 'Saved' ? '' : text);
   set(ui.status, 'title', text === 'Saved' ? 'Saved and verified on disk' :
-    text === 'Read only' ? 'Antigravity does not allow writing this file from here.' : '');
+    text === 'Read only' ? 'Antigravity lets plugins save only files on this computer.' : '');
   set(ui.status, 'data-error', String(state.error));
   set(ui.status, 'data-kind', text === 'Saved' ? 'saved' : text === 'Saving…' ? 'busy' : '');
   set(ui.conflict, 'hidden', !state.conflict);
+  set(ui.locked, 'hidden', !state.loaded || !state.settled || state.canWrite);
   set(ui.restored, 'hidden', !(state.restored && unsaved && !state.conflict && state.canWrite));
   set(ui.empty, 'hidden', !!(state.file && (state.loaded || state.loading)));
   set(ui.root, 'data-shown', String(state.loaded));
@@ -268,7 +269,10 @@ async function load() {
     if (state.file !== file) return;
     state.error = true; state.message = error.message;
     ui.emptyText.textContent = error.message;
-  } finally { if (state.file === file) { state.loading = false; render(); } }
+  } finally {
+    if (state.file === file) { state.loading = false; render(); }
+    debug('load.end', { settled: state.settled, canWrite: state.canWrite, canAttach: state.canAttach, error: state.message, mode: state.mode, resources: host.context[RESOURCES_KEY] });
+  }
 }
 
 async function restoreDraft(file) {
@@ -510,7 +514,7 @@ function updateStats() {
 const SHORTCUTS = [
   ['View', [['Switch Preview and Edit', ['⇧⌘V'], 'md'], ['Outline', ['⇧⌘O'], 'md'], ['Open a link in the Preview', ['⌘Click'], 'md'], ['Wrap lines', ['⌥Z']], ['Keyboard shortcuts', ['⌥⌘/']]]],
   ['File', [['Find', ['⌘F']], ['Find and replace', ['⌥⌘F']], ['Undo', ['⌘Z']], ['Redo', ['⇧⌘Z']], ['Save now', ['⌘S']]]],
-  ['Selected text', [['Quote', ['⌥⌘L']], ['Comment', ['⌥⌘M']]]],
+  ['Selected text', [['Quote', ['⌥⌘L']], ['Comment', ['⌥⌘C']]]],
   ['Text style', [['Bold', ['⌘B'], 'md'], ['Italic', ['⌘I'], 'md'], ['Strikethrough', ['⇧⌘X'], 'md'], ['Code', ['⌘E'], 'md'], ['Link', ['⌘K'], 'md']]],
   ['Paragraph', [['Headings', ['⌥⌘1', 'to', '⌥⌘3'], 'md'], ['Plain text', ['⌥⌘0'], 'md'], ['Numbered list', ['⇧⌘7'], 'md'],
     ['Bulleted list', ['⇧⌘8'], 'md'], ['Task list', ['⇧⌘9'], 'md']]],
@@ -719,7 +723,8 @@ window.addEventListener('keydown', event => {
     return togglePopover(ui.outline, ui.outlineToggle);
   }
   if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
-  const action = event.altKey ? ({ KeyM: 'comment', KeyL: 'quote', KeyF: 'replace', Slash: 'shortcuts' })[event.code] :
+  const action = event.altKey ? // Not M: on a Mac, ⌥⌘M minimizes every window.
+    ({ KeyC: 'comment', KeyL: 'quote', KeyF: 'replace', Slash: 'shortcuts' })[event.code] :
     ({ f: 'find', s: 'save', l: 'quote' })[event.key.toLowerCase()];
   if (!action) return;
   if ((action === 'quote' || action === 'comment') && !(editor?.hasFocus && editor.hasSelection)) return;

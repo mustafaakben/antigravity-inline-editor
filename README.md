@@ -34,7 +34,7 @@ Since version 0.7, Edits is an Antigravity **plugin** built on [MCP Apps](https:
 | ⇧⌘7, ⇧⌘8, ⇧⌘9 | Numbered, bulleted, and task list |
 | ⇧⌘O | Outline |
 | ⌥Z | Wrap lines on or off |
-| ⌥⌘L, ⌥⌘M | Quote, Comment on the selected text |
+| ⌥⌘L, ⌥⌘C | Quote, Comment on the selected text |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘S | Save now |
 | ⌥⌘/ | Show all shortcuts (also the **?** button) |
@@ -88,6 +88,7 @@ If you installed from a clone, run `node bin/cli.mjs <command>` from the clone.
 ### Limits
 
 - Files up to 10 MB of UTF-8 text. Edits refuses files with mixed line endings rather than change them.
+- Files in a remote project, on another computer, are read only, because Antigravity lets plugins write only local files. Edits says so at the top. You can still read, find, quote, and comment.
 - In the Preview, tables and front matter show their Markdown while the cursor is in them. Line breaks inside a paragraph show as line breaks.
 - Images in the Markdown Preview show as a labeled chip, because the view's security policy blocks web and relative image paths. Images embedded as `data:` URIs are shown.
 - Quote and Comment add one attachment to your next message, which collects everything you quote until you leave the Edits pane; the next Quote after that starts a new attachment. **Clear** in the footer removes it. They are not Antigravity's native review comments, which plugins cannot create.

@@ -1,6 +1,10 @@
 // Language grammars, set up on first use. esbuild turns require() of a bundled module into a
 // synchronous, run-once initializer, so opening a Python file never pays for the JavaScript,
 // CSS, and HTML parser tables.
+import { Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { LanguageSupport } from '@codemirror/language';
+
 const js = options => require('@codemirror/lang-javascript').javascript(options);
 const json = () => require('@codemirror/lang-json').json();
 const python = () => require('@codemirror/lang-python').python();
@@ -8,8 +12,11 @@ const css = () => require('@codemirror/lang-css').css();
 const html = () => require('@codemirror/lang-html').html();
 // With GitHub's additions (tables, tasks, strikethrough) and colors inside code blocks.
 const markdown = () => {
-  const { markdown, markdownLanguage } = require('@codemirror/lang-markdown');
-  return markdown({ base: markdownLanguage, codeLanguages: languageForFence });
+  const { markdown, markdownLanguage, deleteMarkupBackward, insertNewlineContinueMarkupCommand } = require('@codemirror/lang-markdown');
+  // Enter on an empty bullet steps out of the list; by default the second one would spread the list out instead.
+  const keys = [{ key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) }, { key: 'Backspace', run: deleteMarkupBackward }];
+  const { language, support } = markdown({ base: markdownLanguage, codeLanguages: languageForFence, addKeymap: false });
+  return new LanguageSupport(language, [support, Prec.high(keymap.of(keys))]);
 };
 
 const byExtension = {
