@@ -17,4 +17,4 @@ Please report vulnerabilities privately through GitHub's **Report a vulnerabilit
 - **Network.** The view's security policy blocks network requests. Its only outside resource is the Google Sans web font from `fonts.googleapis.com` and `fonts.gstatic.com`, the same address Antigravity loads it from, and only when Antigravity uses that font. The server makes no requests. Installing with npx downloads this package from GitHub.
 - **Markdown Preview.** Raw HTML in documents is shown as text, not rendered, and links open outside the view only for `http` and `https`, on ⌘-click (Ctrl+click), or on a plain click in a read-only file.
 
-Version 0.6 and earlier connected to Antigravity's debugging port. Version 0.7 does not, and `install` removes the old background host.
+Version 0.6 and earlier connected to Antigravity's debugging port. Versions 0.7 and later do not, and `install` removes the old background host.

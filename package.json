@@ -1,6 +1,6 @@
 {
   "name": "antigravity-inline-editor",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Unofficial Edits file viewer for the Antigravity desktop app: an MCP Apps plugin that edits text and code in place with autosave, find and replace, and Quote and Comment into chat.",
   "license": "MIT",
   "author": "Mustafa Akben",

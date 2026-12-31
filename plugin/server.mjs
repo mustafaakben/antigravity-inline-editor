@@ -10,7 +10,7 @@ import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 export const UI_URI = 'ui://inline-editor/editor.html';
 export const MIME = 'text/html;profile=mcp-app';
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
