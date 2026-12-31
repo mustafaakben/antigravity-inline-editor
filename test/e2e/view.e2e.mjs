@@ -124,7 +124,9 @@ before(async () => {
   const port = 9300 + Math.floor(Math.random() * 500);
   chrome = spawn(chromePath, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--window-size=900,700', `http://127.0.0.1:${http.address().port}/`], { stdio: 'ignore' });
-  for (let i = 0; i < 50 && !page; i++) { try { page = await cdpConnect(port); } catch { await delay(200); } }
+  // Chrome can take long to start on a busy CI machine.
+  for (const end = Date.now() + 60000; !page && Date.now() < end;) { try { page = await cdpConnect(port); } catch { await delay(200); } }
+  assert.ok(page, 'Chrome did not start within 60 seconds');
   // Including the frame's first page: a frame that is still empty hands its window on to the next
   // page, and with it the __stale mark that openFile() sets.
   await waitFor(`!!window.host && !!${V}?.getElementById('edits')`);

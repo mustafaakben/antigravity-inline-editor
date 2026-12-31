@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- The install command in the README now gets the latest release instead of the newest code on `main`.
+
 ## [0.8.0] - 2026-12-31
 
 You can now write directly in the Preview. Edits also gets a new design, opens files faster, and gains the reading and Markdown tools it was missing.

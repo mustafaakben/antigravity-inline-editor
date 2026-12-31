@@ -55,21 +55,11 @@ Antigravity gives a file type to one viewer: when Edits claims a type, the app's
 
 ## Installation
 
-The repository is private for now, so both methods need access to it on GitHub.
-
-**With npx** (no clone needed):
-
 ```sh
-npx github:mustafaakben/antigravity-inline-editor install
+npx github:mustafaakben/antigravity-inline-editor#semver:x install
 ```
 
-**From a clone:**
-
-```sh
-git clone https://github.com/mustafaakben/antigravity-inline-editor.git
-cd antigravity-inline-editor
-node bin/cli.mjs install
-```
+This installs the latest release. To run the newest code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 `install` copies the plugin to `~/.gemini/config/plugins/inline-editor`, where Antigravity finds it automatically. If you used version 0.6 or earlier, it also removes the old background host and its login service.
 
@@ -102,7 +92,7 @@ Run the install command again. Then restart the plugin's server from **Customiza
 ## Uninstalling
 
 ```sh
-npx github:mustafaakben/antigravity-inline-editor uninstall
+npx github:mustafaakben/antigravity-inline-editor#semver:x uninstall
 ```
 
 This removes the plugin, so the affected file types go back to Antigravity's own viewer. Recovery drafts are kept; add `--purge` to delete them too.
