@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
 You can now write directly in the Preview. Edits also gets a new design, opens files faster, and gains the reading and Markdown tools it was missing.
 
 After updating, restart Antigravity once. Until then, view options are not remembered. Files that were already open keep the old view until you reopen them.
@@ -195,7 +197,8 @@ Edits is now an Antigravity plugin. Antigravity 2.33 stopped opening the local d
 ### Added
 - Edits tab beside Preview and Raw with explicit save, read-back verification, and conflict detection.
 
-[Unreleased]: https://github.com/mustafaakben/antigravity-inline-editor/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/mustafaakben/antigravity-inline-editor/compare/v0.6.1...v0.7.0
+[Unreleased]: https://github.com/mustafaakben/antigravity-inline-editor/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/mustafaakben/antigravity-inline-editor/compare/433c888...v0.8.0
+[0.7.0]: https://github.com/mustafaakben/antigravity-inline-editor/compare/v0.6.1...433c888
 [0.6.1]: https://github.com/mustafaakben/antigravity-inline-editor/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/mustafaakben/antigravity-inline-editor/releases/tag/v0.6.0

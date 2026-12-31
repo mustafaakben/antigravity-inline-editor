@@ -7,7 +7,7 @@ import { decode, encode, fingerprint, changedRange, applyChange, isMarkdown, for
   outlineOf, slugOf, countWords, syncDelay, clip } from './text.js';
 import { DEBUG, debug, debugSink } from './debug.js';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const AUTOSAVE_DELAY = 800, RETRY_DELAY = 3000, DRAFT_DELAY = 400;
 // Outside changes are found by re-reading the file; text.js (syncDelay) sets the pace.
 const SYNC_INTERVAL = 2000;
